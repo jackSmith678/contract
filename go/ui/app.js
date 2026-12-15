@@ -298,6 +298,7 @@ function setKind(k) {
 }
 function updateTemplateHint() {
   $("templateHint").hidden = kind !== "合同" || !!$("template").value;
+  $("quoteNote").hidden = kind !== "报价单" || !!$("template").value;
 }
 function emptyStore() {
   return (

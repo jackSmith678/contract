@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	x "github.com/xuri/excelize/v2"
@@ -99,6 +100,7 @@ func (s *Store) context(d Doc) (Row, error) {
 		"签订日期": date.Format("2006年01月02日"), "交货时间": d.Delivery, "交货条款": "三、交货时间：" + d.Delivery + "。",
 		"付款方式": d.Payment, "报价有效期": strconv.Itoa(d.Days), "合同总金额": subtotal.StringFixed(2), "技术服务费": fee.StringFixed(2),
 		"数量合计": quantity.String(), "合计": total.StringFixed(2), "总计": total.StringFixed(2), "合计金额": total.StringFixed(2)}
+	ctx["金额大写"] = upperRMB(ctx["合计金额"])
 	if d.Kind == "合同" {
 		// The supply contract names the vendor as A. Quotations retain their existing mapping.
 		a, b = b, a
@@ -108,7 +110,6 @@ func (s *Store) context(d Doc) (Row, error) {
 		if err := d.setPrepayment(ctx, total); err != nil {
 			return nil, err
 		}
-		ctx["金额大写"] = upperRMB(ctx["合计金额"])
 		ctx["交货地点"], ctx["运输方式"], ctx["运费承担方"] = d.DeliveryPlace, d.Transport, d.Freight
 		ctx["收货人"], ctx["收货人联系方式"], ctx["发货时间"] = d.Recipient, d.RecipientPhone, d.ShippingTime
 		for _, k := range []string{"交货时间", "交货地点", "运输方式", "收货人", "收货人联系方式", "发货时间"} {
@@ -144,7 +145,6 @@ func (s *Store) context(d Doc) (Row, error) {
 	return ctx, nil
 }
 
-// Turn the original formatted samples into editable, reusable templates.
 func quoteReference() (*x.File, error) {
 	data, e := forms.ReadFile("forms/报价单模板参考.xlsx")
 	if e != nil {
@@ -154,9 +154,23 @@ func quoteReference() (*x.File, error) {
 	if e != nil {
 		return nil, e
 	}
-	return prepareReference(f)
+	sh := f.GetSheetName(0)
+	fit, a4, width, height := true, 9, 1, 0
+	if e = f.SetSheetProps(sh, &x.SheetPropsOptions{FitToPage: &fit}); e == nil {
+		e = f.SetPageLayout(sh, &x.PageLayoutOptions{Size: &a4, FitToWidth: &width, FitToHeight: &height})
+	}
+	if e == nil {
+		e = f.SetDefinedName(&x.DefinedName{Name: "_xlnm.Print_Titles", RefersTo: sh + "!$14:$14", Scope: sh})
+	}
+	if e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
 }
-func prepareReference(f *x.File) (*x.File, error) {
+
+// Older sample workbooks placed remarks after the amount in column G.
+func prepareLegacyQuote(f *x.File) (*x.File, error) {
 	var e error
 	sheet := f.GetSheetName(0)
 	cells := Row{"G16": "{{合同总金额}}", "G17": "{{技术服务费}}", "G18": "{{合计金额}}"}
@@ -183,6 +197,11 @@ func prepareReference(f *x.File) (*x.File, error) {
 			f.Close()
 			return nil, e
 		}
+	}
+	one := 1
+	if e = f.SetPageLayout(sheet, &x.PageLayoutOptions{FitToWidth: &one, FitToHeight: &one}); e != nil {
+		f.Close()
+		return nil, e
 	}
 	return f, nil
 }
@@ -247,7 +266,7 @@ func replace(f *x.File, sh, cell, v string, ctx Row, item Row) error {
 			return item[field]
 		}
 		if val, ok := ctx[k]; ok {
-			numeric = m == v && contains([]string{"合计金额", "合同总金额", "总计", "合计", "技术服务费", "报价有效期"}, k)
+			numeric = m == v && contains([]string{"合计金额", "合同总金额", "总计", "合计", "数量合计", "技术服务费", "报价有效期"}, k)
 			return val
 		}
 		return m
@@ -309,28 +328,13 @@ func fill(f *x.File, d Doc, ctx Row, builtin bool) error {
 				}
 			}
 		}
-		if builtin {
-			// SetCellFormula keeps the previous cell value as its cache. Install
-			// formulas only after replacing every numeric placeholder, so readers
-			// that skip recalculation see amounts instead of shared string indices.
-			for i := range d.Items {
-				y := strconv.Itoa(start + i)
-				if e = f.SetCellFormula(sh, "G"+y, "ROUND(E"+y+"*F"+y+",2)"); e != nil {
-					return e
-				}
+		if builtin && start > 0 {
+			// Install formulas last so their caches contain the numeric values.
+			amountCol := indexOf(rows[start-1], "{{金额}}") + 1
+			if amountCol != 7 && amountCol != 8 {
+				return errors.New("报价单模板中的金额列位置不正确")
 			}
-			last := 14 + len(d.Items)
-			fee := "0"
-			if d.Fee {
-				fee = fmt.Sprintf("MAX(ROUND(G%d*%s/100,2),%s)", last+1, d.Rate, d.Minimum)
-			}
-			for i, formula := range []string{fmt.Sprintf("ROUND(SUM(G15:G%d),2)", last), fee, fmt.Sprintf("ROUND(G%d+G%d,2)", last+1, last+2)} {
-				if e = f.SetCellFormula(sh, axis(7, last+1+i), formula); e != nil {
-					return e
-				}
-			}
-			one := 1
-			if e = f.SetPageLayout(sh, &x.PageLayoutOptions{FitToWidth: &one, FitToHeight: &one}); e != nil {
+			if e = quoteFormulas(f, sh, d, start, start+extra, amountCol); e != nil {
 				return e
 			}
 		}
@@ -340,6 +344,57 @@ func fill(f *x.File, d Doc, ctx Row, builtin bool) error {
 	}
 	return nil
 }
+
+// Keep the template's padding for short entries. Let the spreadsheet size
+// the row for text that can exceed two lines in the corresponding column.
+func longQuoteItem(item Row) bool {
+	for key, limit := range map[string]int{"name": 15, "model": 16, "material": 8, "remark": 12} {
+		if strings.ContainsAny(item[key], "\r\n") || utf8.RuneCountInString(item[key]) > limit {
+			return true
+		}
+	}
+	return false
+}
+
+func quoteFormulas(f *x.File, sh string, d Doc, first, last, col int) error {
+	for row := first; row <= last; row++ {
+		if col == 8 && longQuoteItem(d.Items[row-first]) {
+			if err := f.SetRowHeight(sh, row, -1); err != nil {
+				return err
+			}
+		}
+		formula := fmt.Sprintf("ROUND(%s*%s,2)", axis(col-2, row), axis(col-1, row))
+		if err := f.SetCellFormula(sh, axis(col, row), formula); err != nil {
+			return err
+		}
+	}
+	subtotal, fee, total := axis(col, last+1), axis(col, last+2), axis(col, last+3)
+	formulas := map[string]string{
+		subtotal: fmt.Sprintf("ROUND(SUM(%s:%s),2)", axis(col, first), axis(col, last)),
+		fee:      "0",
+		total:    fmt.Sprintf("ROUND(%s+%s,2)", subtotal, fee),
+	}
+	if d.Fee {
+		formulas[fee] = fmt.Sprintf("MAX(ROUND(%s*%s/100,2),%s)", subtotal, d.Rate, d.Minimum)
+	}
+	if col == 8 {
+		formulas[axis(6, last+3)] = fmt.Sprintf("ROUND(SUM(F%d:F%d),8)", first, last)
+		if !d.Fee {
+			for _, row := range []int{last + 1, last + 2} {
+				if err := f.SetRowVisible(sh, row, false); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for cell, formula := range formulas {
+		if err := f.SetCellFormula(sh, cell, formula); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func indexOf(a []string, k string) int {
 	for i, v := range a {
 		if v == k {
@@ -377,7 +432,7 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 				f.Close()
 				return nil, errors.New("参考模板类型不匹配")
 			}
-			if f, e = prepareReference(f); e != nil {
+			if f, e = prepareLegacyQuote(f); e != nil {
 				return nil, e
 			}
 			builtin = true

@@ -60,13 +60,23 @@ func TestQuotations(t *testing.T) {
 		check(t, e)
 		defer f.Close()
 		sh := f.GetSheetName(0)
-		for a, want := range map[string]string{"B8": "测试客户", "B15": "设备", "B16": "附件", "G15": "15000", "G16": "1.25", "G18": "1500.13", "G19": "16501.38"} {
+		for a, want := range map[string]string{
+			"B8": "测试客户", "B15": "设备", "B16": "附件", "H15": "15000", "H16": "1.25",
+			"H17": "15001.25", "H18": "1500.13", "F19": "3", "H19": "16501.38",
+			"C20": "壹万陆仟伍佰零壹元叁角捌分", "A21": "备注：单价均含13%增值税",
+			"A22": "报价说明", "A23": "1. 本报价单有效期为30天；",
+		} {
 			v, e := f.GetCellValue(sh, a, x.Options{RawCellValue: true})
 			check(t, e)
 			if v != want {
 				t.Errorf("cached value %s = %q, want %s", a, v, want)
 			}
-			if a[0] == 'G' && !custom {
+			if (a[0] == 'H' || a == "F19") && !custom {
+				formula, err := f.GetCellFormula(sh, a)
+				check(t, err)
+				if formula == "" {
+					t.Errorf("missing formula in %s", a)
+				}
 				v, e = f.CalcCellValue(sh, a, x.Options{RawCellValue: true})
 				check(t, e)
 			}
@@ -121,11 +131,53 @@ func TestQuotationFraction(t *testing.T) {
 	f, e := x.OpenFile(filepath.Join(base, "output", res.Files[0]))
 	check(t, e)
 	defer f.Close()
-	for cell, want := range map[string]string{"B14": "品名", "C14": "规格", "D14": "材质", "D15": "304", "E15": "0.125", "G15": "0.13", "H15": "测试备注", "G18": "0.13"} {
-		v, e := f.GetCellValue(f.GetSheetName(0), cell, x.Options{RawCellValue: true})
+	sh := f.GetSheetName(0)
+	for cell, want := range map[string]string{
+		"A14": "序号", "B14": "品名", "C14": "规格", "D14": "材质", "E14": "备注", "F14": "数量", "G14": "单价", "H14": "金额",
+		"D15": "304", "E15": "测试备注", "F15": "0.125", "G15": "1", "H15": "0.13",
+		"A18": "合计", "F18": "0.125", "H18": "0.13", "A19": "金额（大写）", "C19": "零元壹角叁分",
+		"A20": "备注：单价均含13%增值税",
+	} {
+		v, e := f.GetCellValue(sh, cell, x.Options{RawCellValue: true})
 		check(t, e)
 		if v != want {
 			t.Errorf("%s=%q want %s", cell, v, want)
+		}
+	}
+	for _, row := range []int{16, 17} {
+		visible, err := f.GetRowVisible(sh, row)
+		check(t, err)
+		if visible {
+			t.Errorf("unexpected fee breakdown at row %d", row)
+		}
+	}
+}
+
+func TestQuoteLongRemarks(t *testing.T) {
+	dir, s, d := sample(t)
+	d.Kind, d.Fee = "报价单", false
+	d.Items[0]["remark"] = "按图纸切割，表面拉丝，分批打包，标注尺寸"
+	d.Items[0]["qty"], d.Items[1]["qty"] = "3.125", "0.125"
+	ctx, err := s.context(d)
+	check(t, err)
+	f, err := s.workbook(dir, d, ctx)
+	check(t, err)
+	defer f.Close()
+	sh := f.GetSheetName(0)
+	tall, err := f.GetRowHeight(sh, 15)
+	check(t, err)
+	normal, err := f.GetRowHeight(sh, 16)
+	check(t, err)
+	defaultHeight, err := f.GetRowHeight(sh, 101)
+	check(t, err)
+	if tall != defaultHeight || normal <= defaultHeight {
+		t.Errorf("expected automatic height for long remarks only, got %v and %v", tall, normal)
+	}
+	for cell, want := range map[string]string{"F19": "3.25", "H19": "23437.66"} {
+		got, err := f.CalcCellValue(sh, cell, x.Options{RawCellValue: true})
+		check(t, err)
+		if got != want {
+			t.Errorf("%s=%q want %s", cell, got, want)
 		}
 	}
 }

@@ -137,7 +137,12 @@ const { chromium } = require("playwright"),
           path.join(base, "output", docx),
           path.join(path.dirname(process.env.PREVIEW), "sample.docx"),
         );
+      assert(await p.isHidden("#quoteNote"));
       await p.click('[data-kind="报价单"]');
+      assert(await p.isVisible("#quoteNote"));
+      assert.equal(await p.innerText("#quoteNote"), "备注：单价均含13%增值税");
+      assert(await p.isVisible("#quantity"));
+      assert.equal(await p.innerText("#quantity"), "3.25");
       assert.equal(await p.innerText("#total"), "¥ 5,417.55");
       await act("generate");
       await p.waitForSelector(".file", { timeout: 20000 });
@@ -145,7 +150,7 @@ const { chromium } = require("playwright"),
       if (process.env.PREVIEW) {
         for (const name of fs
           .readdirSync(path.join(base, "output"))
-          .filter((f) => f.endsWith(".pdf"))) {
+          .filter((f) => f.endsWith(".pdf") || f.endsWith(".xlsx"))) {
           fs.copyFileSync(
             path.join(base, "output", name),
             path.join(

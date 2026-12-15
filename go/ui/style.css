@@ -717,6 +717,9 @@ pre {
   overflow-wrap: anywhere;
   min-width: 4em;
 }
+#quoteNote {
+  margin-top: 12px;
+}
 #templateHint {
   display: block;
   margin-top: 6px;
