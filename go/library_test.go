@@ -18,7 +18,7 @@ func TestLegacyMigration(t *testing.T) {
 	check(t, e)
 	msg, e := s.migrate(base, "..")
 	check(t, e)
-	if len(s.Clients) == 0 || len(s.Companies) == 0 || len(s.Products) == 0 || len(s.Templates) == 0 {
+	if len(s.Clients) == 0 || len(s.Companies) == 0 || len(s.Products) == 0 {
 		t.Fatal("missing records", msg)
 	}
 	check(t, s.save(base))
@@ -27,18 +27,12 @@ func TestLegacyMigration(t *testing.T) {
 	_, _, d := sample(t)
 	d.Company = s.Companies[0]["id"]
 	d.Client = s.Clients[0]["id"]
-	d.Template = s.Templates[0].ID
 	result, e := s.generate(base, d, func(int) {})
 	check(t, e)
-	f, e := x.OpenFile(filepath.Join(base, "output", result.Files[0]))
-	check(t, e)
-	defer f.Close()
-	sh := f.GetSheetName(0)
-	for pos, want := range map[string]string{"B8": s.Clients[0]["name"], "B9": s.Companies[0]["name"], "B16": "附件", "A39": "甲方（盖章）：" + s.Clients[0]["name"]} {
-		v, e := f.GetCellValue(sh, pos)
-		check(t, e)
-		if v != want {
-			t.Fatalf("legacy mismatch %s", pos)
+	text := contractText(t, filepath.Join(base, "output", result.Files[0]))
+	for _, want := range []string{"甲方（供方）：" + s.Companies[0]["name"], "乙方（需方）：" + s.Clients[0]["name"], "附件"} {
+		if !strings.Contains(text, want) {
+			t.Fatal("legacy mismatch", want)
 		}
 	}
 }
@@ -77,7 +71,7 @@ func TestPriceHistory(t *testing.T) {
 	check(t, s.save(base))
 	s, e = load(base)
 	check(t, e)
-	if s.Prices[key("测试甲方", d.Items[0])]["price"] != "7500.00" || s.Prices[key("另一家", d.Items[0])] != nil {
+	if s.Prices[key("测试客户", d.Items[0])]["price"] != "7500.00" || s.Prices[key("另一家", d.Items[0])] != nil {
 		t.Fatal("customer price")
 	}
 }
@@ -99,13 +93,14 @@ func TestPublishNeverOverwrites(t *testing.T) {
 	}
 }
 func TestParse(t *testing.T) {
-	r := parse("公司名称：测试甲方\n开户银行：测试银行\n账号：001234567890123456\n联系人 李先生\n电话:13800000000\n税号：913000000000000000")
+	r := parse("公司名称：测试客户\n开户银行：测试银行\n账号：001234567890123456\n联系人 李先生\n电话:13800000000\n税号：913000000000000000")
 	if r["bank_name"] != "测试银行" || r["phone"] != "13800000000" || r["contact"] != "李先生" || r["tax_id"] != "913000000000000000" || r["bank_account"] != "001234567890123456" {
 		t.Fatal(r)
 	}
 }
 func TestHeaderTemplateAndTokens(t *testing.T) {
 	_, s, d := sample(t)
+	d.Kind = "报价单"
 	ctx, e := s.context(d)
 	check(t, e)
 	for _, marked := range []bool{false, true} {
@@ -120,7 +115,7 @@ func TestHeaderTemplateAndTokens(t *testing.T) {
 		}
 		check(t, f.SetCellStr(sh, "A4", "合计 {{总计}}"))
 		check(t, fill(f, d, ctx, false))
-		for pos, want := range map[string]string{"A1": "客户 测试甲方", "B4": "附件", "F4": "1.25", "A5": "合计 16501.38"} {
+		for pos, want := range map[string]string{"A1": "客户 测试客户", "B4": "附件", "F4": "1.25", "A5": "合计 16501.38"} {
 			v, e := f.GetCellValue(sh, pos)
 			check(t, e)
 			if v != want {
@@ -137,5 +132,52 @@ func TestInvalidItems(t *testing.T) {
 		if _, e := s.context(d); e == nil {
 			t.Fatal(v)
 		}
+	}
+}
+
+func TestMaterialAndProductDefaults(t *testing.T) {
+	base, s, d := sample(t)
+	for _, material := range []string{"304", "316"} {
+		check(t, s.put("Products", "", Row{"name": "板材", "model": "S", "material": material, "remark": "含税", "qty": "3.125", "price": "1.00", "amount": "999"}))
+	}
+	d.Items = s.Products
+	d.Items[1]["price"] = "2"
+	_, e := s.context(d)
+	check(t, e)
+	s.record(d)
+	for i, want := range []string{"1.00", "2.00"} {
+		if s.Prices[key(s.Clients[0]["name"], s.Products[i])]["price"] != want {
+			t.Fatal("price mixed between materials")
+		}
+	}
+	filename, e := s.export(base, "Products")
+	check(t, e)
+	data, e := os.ReadFile(filepath.Join(base, "output", filename))
+	check(t, e)
+	dest, e := load(t.TempDir())
+	check(t, e)
+	_, e = dest.importRows("Products", data)
+	check(t, e)
+	r := dest.Products[0]
+	if len(dest.Products) != 2 || r["qty"] != "3.125" || r["material"] != "304" || r["remark"] != "含税" || r["amount"] != "3.13" {
+		t.Fatal(dest.Products)
+	}
+}
+
+func TestLoadOldStore(t *testing.T) {
+	base, s, _ := sample(t)
+	s.Products = []Row{{"name": "圆管", "model": "A1", "unit": "吨", "price": "12.30", "id": "old"}}
+	s.Templates = []Template{{ID: "legacy", Name: "旧表", Kind: "合同"}}
+	s.Defaults["合同"], s.Defaults["last合同"] = "legacy", "legacy"
+	check(t, s.save(base))
+	s, e := load(base)
+	check(t, e)
+	r := s.Products[0]
+	if r["qty"] != "1" || r["amount"] != "12.30" || r["material"] != "" || r["unit"] != "吨" || s.Templates[0].Ext != ".xlsx" || s.Defaults["合同"] != "" || s.Defaults["last合同"] != "" {
+		t.Fatal(s)
+	}
+	check(t, s.put("Products", "old", Row{"name": "圆管", "model": "A1", "price": "12.30", "material": "碳钢", "qty": "0.5"}))
+	if s.Products[0]["unit"] != "吨" || s.Products[0]["amount"] != "6.15" {
+		t.Fatal(s.Products)
 	}
 }

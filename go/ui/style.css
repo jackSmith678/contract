@@ -448,7 +448,7 @@ td input {
   padding: 5px;
 }
 td input[data-field="qty"] {
-  width: 58px;
+  width: 76px;
 }
 td small {
   display: block;
@@ -661,5 +661,58 @@ pre {
   }
   #tools {
     margin: 0;
+  }
+}
+.info,
+.logistics {
+  gap: 12px 16px;
+}
+.logistics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.place {
+  grid-column: span 2;
+}
+#parties label + label {
+  margin-top: 12px;
+}
+#items th,
+#items td {
+  padding-inline: 7px;
+}
+#items td:nth-child(-n + 4) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 4em;
+}
+#templateHint {
+  display: block;
+  margin-top: 6px;
+}
+#items td:nth-child(7),
+#items th:nth-child(7) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+input[readonly] {
+  background: #f5f7fb;
+  color: var(--dim);
+}
+@media (min-width: 931px) and (min-height: 735px) {
+  .sidebar {
+    position: sticky;
+    align-self: start;
+    top: 18px;
+  }
+}
+@media (max-width: 700px) {
+  .logistics {
+    grid-template-columns: 1fr;
+  }
+  .place {
+    grid-column: auto;
   }
 }

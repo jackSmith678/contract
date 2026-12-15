@@ -17,14 +17,14 @@ import (
 	x "github.com/xuri/excelize/v2"
 )
 
-//go:embed forms/*
+//go:embed forms/合同模板参考.docx forms/报价单模板参考.xlsx
 var forms embed.FS
 var itemLabels = [][]string{
-	{"序号", "编号", "NO", "NO.", "INDEX"}, {"商品名称", "品名", "产品名称", "名称", "NAME"},
-	{"规格型号", "型号", "规格", "MODEL"}, {"单位", "计量单位", "UNIT"}, {"数量", "QTY"},
-	{"单价", "单价(元)", "价格", "单价（元）", "UNIT PRICE", "PRICE"}, {"金额", "金额(元)", "TOTAL", "AMOUNT"}, {"备注", "REMARK", "REMARKS"},
+	{"序号", "编号", "NO", "NO.", "INDEX"}, {"品名", "商品名称", "产品名称", "名称", "NAME"},
+	{"规格", "型号", "规格型号", "MODEL"}, {"材质", "材料", "MATERIAL"}, {"数量", "QTY"},
+	{"单价", "单价(元)", "价格", "单价（元）", "UNIT PRICE", "PRICE"}, {"金额", "金额(元)", "TOTAL", "AMOUNT"}, {"备注", "REMARK", "REMARKS"}, {"单位", "计量单位", "UNIT"},
 }
-var itemFields = []string{"index", "name", "model", "unit", "qty", "price", "amount", "remark"}
+var itemFields = []string{"index", "name", "model", "material", "qty", "price", "amount", "remark", "unit"}
 var tokenRE = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
 
 func kindOK(k string) bool     { return k == "合同" || k == "报价单" }
@@ -44,26 +44,17 @@ func (s *Store) context(d Doc) (Row, error) {
 	if d.Kind == "报价单" && (d.Days < 1 || d.Days > 90) {
 		return nil, errors.New("报价有效期应在 1 到 90 天之间")
 	}
-	subtotal, fee := decimal.Zero, decimal.Zero
+	subtotal, fee, quantity := decimal.Zero, decimal.Zero, decimal.Zero
 	for i, r := range d.Items {
-		price, e := money(r["price"])
+		q, amount, e := calculateItem(r)
 		if e != nil {
-			return nil, e
+			return nil, fmt.Errorf("第 %d 行：%w", i+1, e)
 		}
-		if !price.IsPositive() {
-			return nil, errors.New("商品单价必须大于零")
-		}
-		q, e := strconv.Atoi(r["qty"])
-		if e != nil || q <= 0 || q > 9999999 || strings.TrimSpace(r["name"]) == "" {
-			return nil, fmt.Errorf("第 %d 行请填写商品名称、正整数数量", i+1)
-		}
-		amount := price.Mul(decimal.NewFromInt(int64(q)))
-		r["price"] = price.StringFixed(2)
-		r["amount"] = amount.StringFixed(2)
+		quantity = quantity.Add(q)
 		r["index"] = strconv.Itoa(i + 1)
 		subtotal = subtotal.Add(amount)
 	}
-	if d.Fee {
+	if d.Kind == "报价单" && d.Fee {
 		rate, e := money(d.Rate)
 		if e != nil || rate.GreaterThan(decimal.NewFromInt(100)) {
 			return nil, errors.New("费率应为 0 到 100 之间的数值")
@@ -76,31 +67,62 @@ func (s *Store) context(d Doc) (Row, error) {
 	}
 	total := subtotal.Add(fee)
 	if total.GreaterThanOrEqual(decimal.NewFromInt(10000000000000)) {
-		return nil, errors.New("合计超过 Excel 精度限制")
+		return nil, errors.New("合计金额应小于 10 万亿元")
 	}
-	n, e := rand.Int(rand.Reader, big.NewInt(900))
-	if e != nil {
-		return nil, e
-	}
-	full := d.Number + strconv.Itoa(100+int(n.Int64()))
-	if d.Delivery == "" {
-		d.Delivery = "款到14天内"
-	}
-	ctx := Row{"文档类型": d.Kind, "合同编号": d.Number, "合同编号完整": full, "报价单编号": "BJ" + strings.TrimPrefix(strings.TrimPrefix(full, "SC"), "BJ"),
+	ctx := Row{"文档类型": d.Kind, "合同编号": d.Number, "合同编号完整": d.Number,
 		"签订日期": date.Format("2006年01月02日"), "交货时间": d.Delivery, "交货条款": "三、交货时间：" + d.Delivery + "。",
 		"付款方式": d.Payment, "报价有效期": strconv.Itoa(d.Days), "合同总金额": subtotal.StringFixed(2), "技术服务费": fee.StringFixed(2),
-		"合计": total.StringFixed(2), "总计": total.StringFixed(2), "合计金额": total.StringFixed(2)}
-	for i, f := range parties {
-		suffix := strings.TrimPrefix(partyHeaders[i], "公司")
-		ctx["甲方"+suffix] = a[f]
-		ctx["乙方"+suffix] = b[f]
+		"数量合计": quantity.String(), "合计": total.StringFixed(2), "总计": total.StringFixed(2), "合计金额": total.StringFixed(2)}
+	if d.Kind == "合同" {
+		// The supply contract names the vendor as A. Quotations retain their existing mapping.
+		a, b = b, a
+		if d.Freight != "甲方" && d.Freight != "乙方" {
+			return nil, errors.New("请选择运费承担方")
+		}
+		rate, e := money(d.Prepayment)
+		if e != nil || rate.GreaterThan(decimal.NewFromInt(100)) {
+			return nil, errors.New("预付款比例应为 0 到 100，最多两位小数")
+		}
+		ctx["预付款"] = rate.String()
+		ctx["金额大写"] = upperRMB(ctx["合计金额"])
+		ctx["交货地点"], ctx["运输方式"], ctx["运费承担方"] = d.DeliveryPlace, d.Transport, d.Freight
+		ctx["收货人"], ctx["收货人联系方式"], ctx["发货时间"] = d.Recipient, d.RecipientPhone, d.ShippingTime
+		for _, k := range []string{"交货时间", "交货地点", "运输方式", "收货人", "收货人联系方式", "发货时间"} {
+			if strings.TrimSpace(ctx[k]) == "" {
+				return nil, fmt.Errorf("请填写%s", k)
+			}
+		}
+	} else {
+		n, e := rand.Int(rand.Reader, big.NewInt(900))
+		if e != nil {
+			return nil, e
+		}
+		full := d.Number + strconv.Itoa(100+int(n.Int64()))
+		ctx["合同编号完整"] = full
+		ctx["报价单编号"] = "BJ" + strings.TrimPrefix(strings.TrimPrefix(full, "SC"), "BJ")
+	}
+	for prefix, row := range map[string]Row{"甲方": a, "乙方": b} {
+		overrides := d.PartyA
+		if prefix == "乙方" {
+			overrides = d.PartyB
+		}
+		for i, f := range parties {
+			v := row[f]
+			if value, ok := overrides[f]; d.Kind == "合同" && ok && f != "name" {
+				v = strings.TrimSpace(value)
+			}
+			ctx[prefix+strings.TrimPrefix(partyHeaders[i], "公司")] = v
+		}
+		ctx[prefix] = row["name"]
+		ctx[prefix+"代理人"] = ctx[prefix+"联系人"]
+		ctx[prefix+"账号"] = ctx[prefix+"银行账号"]
 	}
 	return ctx, nil
 }
 
 // Turn the original formatted samples into editable, reusable templates.
-func reference(kind string) (*x.File, error) {
-	data, e := forms.ReadFile("forms/" + kind + "模板参考.xlsx")
+func quoteReference() (*x.File, error) {
+	data, e := forms.ReadFile("forms/报价单模板参考.xlsx")
 	if e != nil {
 		return nil, e
 	}
@@ -108,44 +130,30 @@ func reference(kind string) (*x.File, error) {
 	if e != nil {
 		return nil, e
 	}
-	return prepareReference(f, kind)
+	return prepareReference(f)
 }
-func prepareReference(f *x.File, kind string) (*x.File, error) {
+func prepareReference(f *x.File) (*x.File, error) {
 	var e error
 	sheet := f.GetSheetName(0)
 	cells := Row{"G16": "{{合同总金额}}", "G17": "{{技术服务费}}", "G18": "{{合计金额}}"}
-	for i, l := range itemLabels {
-		cells[axis(i+1, 15)] = "{{" + l[0] + "}}"
+	for i, label := range []string{"序号", "品名", "规格", "材质", "数量", "单价", "金额", "备注"} {
+		cells[axis(i+1, 15)] = "{{" + label + "}}"
 	}
-	if kind == "合同" {
-		cells["F6"] = "合同编号：{{合同编号完整}}"
-		cells["B8"] = "{{甲方名称}}"
-		cells["B9"] = "{{乙方名称}}"
-		cells["A21"] = "二、付款方式：{{付款方式}}"
-		cells["A22"] = "{{交货条款}}"
-		for col, p := range map[string]string{"A": "甲方", "E": "乙方"} {
-			for i, label := range []string{p + "（盖章）：", "税号：", "开户行：", "账号：", "地址：", "电话：", "日期："} {
-				field := p + []string{"名称", "税号", "开户银行", "银行账号", "地址", "电话", ""}[i]
-				if i == 6 {
-					field = "签订日期"
-				}
-				cells[col+strconv.Itoa(i+38)] = label + "{{" + field + "}}"
-			}
-		}
-	} else {
-		cells["B4"] = "{{乙方名称}}"
-		cells["F4"] = "{{报价单编号}}"
-		cells["B5"] = "{{乙方地址}}"
-		cells["F5"] = "{{签订日期}}"
-		cells["B6"] = "{{乙方电话}}"
-		cells["B8"] = "{{甲方名称}}"
-		cells["B9"] = "{{甲方电话}}"
-		cells["A20"] = "1. 本报价单有效期为{{报价有效期}}天；"
-		cells["A21"] = "2. 付款方式：{{付款方式}}；"
-		cells["A22"] = "3. 交货时间：{{交货时间}}；"
-		cells["A27"] = "© {{乙方名称}} - 专业服务，值得信赖"
-		cells["F26"] = "报价方签章处"
-	}
+	cells["B14"] = "品名"
+	cells["C14"] = "规格"
+	cells["D14"] = "材质"
+	cells["B4"] = "{{乙方名称}}"
+	cells["F4"] = "{{报价单编号}}"
+	cells["B5"] = "{{乙方地址}}"
+	cells["F5"] = "{{签订日期}}"
+	cells["B6"] = "{{乙方电话}}"
+	cells["B8"] = "{{甲方名称}}"
+	cells["B9"] = "{{甲方电话}}"
+	cells["A20"] = "1. 本报价单有效期为{{报价有效期}}天；"
+	cells["A21"] = "2. 付款方式：{{付款方式}}；"
+	cells["A22"] = "3. 交货时间：{{交货时间}}；"
+	cells["A27"] = "© {{乙方名称}} - 专业服务，值得信赖"
+	cells["F26"] = "报价方签章处"
 	for a, v := range cells {
 		if e = f.SetCellStr(sheet, a, v); e != nil {
 			f.Close()
@@ -320,7 +328,7 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 	var f *x.File
 	var e error
 	if d.Template == "" {
-		f, e = reference(d.Kind)
+		f, e = quoteReference()
 	} else {
 		for _, t := range s.Templates {
 			if t.ID == d.Template && t.Kind == d.Kind {
@@ -341,11 +349,11 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 		sh := f.GetSheetName(0)
 		read := func(a string) string { v, _ := f.GetCellValue(sh, a); return v }
 		if read("B15") == "示例商品" && read("B8") == "示例甲方公司" && read("A16") == "设备小计" {
-			if d.Kind == "合同" && read("B9") != "示例乙方公司" || d.Kind == "报价单" && read("B4") != "示例乙方公司" {
+			if read("B4") != "示例乙方公司" {
 				f.Close()
 				return nil, errors.New("参考模板类型不匹配")
 			}
-			if f, e = prepareReference(f, d.Kind); e != nil {
+			if f, e = prepareReference(f); e != nil {
 				return nil, e
 			}
 			builtin = true
@@ -356,4 +364,50 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 		return nil, e
 	}
 	return f, nil
+}
+
+// upperRMB formats a non-negative, two-decimal total below 10^13 yuan.
+func upperRMB(total string) string {
+	whole, fraction, _ := strings.Cut(total, ".")
+	digits := []rune("零壹贰叁肆伍陆柒捌玖")
+	units := []string{"", "拾", "佰", "仟"}
+	groups := []string{"", "万", "亿", "万亿"}
+	var result strings.Builder
+	zero, used := false, false
+	for i, c := range whole {
+		pos := len(whole) - i - 1
+		if c == '0' {
+			zero = result.Len() > 0
+		} else {
+			if zero {
+				result.WriteRune('零')
+			}
+			zero = false
+			result.WriteRune(digits[c-'0'])
+			result.WriteString(units[pos%4])
+			used = true
+		}
+		if pos%4 == 0 && used {
+			result.WriteString(groups[pos/4])
+			used = false
+		}
+	}
+	if result.Len() == 0 {
+		result.WriteRune('零')
+	}
+	result.WriteRune('元')
+	if fraction == "00" {
+		return result.String() + "整"
+	}
+	if fraction[0] != '0' {
+		result.WriteRune(digits[fraction[0]-'0'])
+		result.WriteRune('角')
+	} else if whole != "0" {
+		result.WriteRune('零')
+	}
+	if fraction[1] != '0' {
+		result.WriteRune(digits[fraction[1]-'0'])
+		result.WriteRune('分')
+	}
+	return result.String()
 }

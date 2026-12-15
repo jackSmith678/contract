@@ -43,43 +43,93 @@
                   ><button data-kind="报价单">报价单</button>
                 </div>
               </div>
-              <div class="fields">
-                <label
-                  >客户（甲方）
+              <div class="fields info">
+                <label>
+                  <span id="companyLabel">甲方（供方）</span>
                   <div class="entry">
-                    <button id="client" data-act="pick" class="choose">
-                      搜索或选择客户</button
-                    ><button
-                      data-act="newClient"
-                      data-icon="plus"
-                      title="新增客户"
-                    ></button></div
-                ></label>
-                <label
-                  >签约公司（乙方）
-                  <div class="entry">
-                    <select id="company"></select
-                    ><button
+                    <select id="company"></select>
+                    <button
                       data-act="newCompany"
                       data-icon="plus"
                       title="新增公司"
-                    ></button></div
-                ></label>
-                <label>单据编号<input id="number" autocomplete="off" /></label>
-                <label>签订日期<input type="date" id="signed" /></label>
+                    ></button>
+                  </div>
+                </label>
+                <label>
+                  <span id="clientLabel">乙方（需方）</span>
+                  <div class="entry">
+                    <button id="client" data-act="pick" class="choose">
+                      搜索或选择客户
+                    </button>
+                    <button
+                      data-act="newClient"
+                      data-icon="plus"
+                      title="新增客户"
+                    ></button>
+                  </div>
+                </label>
                 <label
-                  >交货时间<input id="delivery" value="款到14天内"
+                  ><span id="numberLabel">合同编号</span
+                  ><input id="number" autocomplete="off"
                 /></label>
                 <label
+                  ><span id="dateLabel">归档日期</span
+                  ><input type="date" id="signed"
+                /></label>
+                <label data-quote
+                  >交货时间<input id="quoteDelivery" value="款到14天内"
+                /></label>
+                <label data-quote
                   >付款方式<input id="payment" list="payments" value="款到发货"
                 /></label>
-                <label id="valid" hidden
+                <label data-quote id="valid"
                   >报价有效期（天）<input
                     type="number"
                     min="1"
                     max="90"
                     id="days"
                     value="30"
+                /></label>
+              </div>
+              <div class="fields logistics" data-contract>
+                <label
+                  >交货时间<input id="delivery" placeholder="日期或交货期限"
+                /></label>
+                <label class="place"
+                  >交货地点<input id="deliveryPlace" placeholder="填写收货地址"
+                /></label>
+                <label
+                  >运输方式<input
+                    id="transport"
+                    list="transports"
+                    placeholder="选择或填写"
+                /></label>
+                <label
+                  >运费承担方<select id="freight">
+                    <option value="">请选择</option>
+                    <option value="甲方">甲方（供方）</option>
+                    <option value="乙方">乙方（需方）</option>
+                  </select></label
+                >
+                <label
+                  >预付款比例（%）<input
+                    id="prepayment"
+                    inputmode="decimal"
+                    value="10"
+                /></label>
+                <label
+                  >收货人姓名<input id="recipient" placeholder="填写姓名"
+                /></label>
+                <label
+                  >收货人联系方式<input
+                    id="recipientPhone"
+                    type="tel"
+                    placeholder="填写联系电话"
+                /></label>
+                <label
+                  >发货时间<input
+                    id="shippingTime"
+                    placeholder="日期或发货期限"
                 /></label>
               </div>
             </article>
@@ -95,14 +145,27 @@
               </div>
               <div class="scroll" id="items"></div>
             </article>
+            <article data-contract>
+              <div class="bar">
+                <h2 data-icon="building">双方签约资料</h2>
+                <small>修改仅用于本次合同</small>
+              </div>
+              <div class="fields" id="parties"></div>
+            </article>
           </div>
-          <div class="stack">
+          <div class="stack sidebar">
             <article class="summary">
               <h2 data-icon="calc">金额汇总</h2>
-              <div class="between">
+              <div class="between" data-contract>
+                <span>数量合计</span><strong id="quantity"></strong>
+              </div>
+              <div class="between" data-contract>
+                <span>预付款</span><strong id="advance"></strong>
+              </div>
+              <div class="between" data-quote>
                 <span>商品小计</span><strong id="sub"></strong>
               </div>
-              <div class="between">
+              <div class="between" data-quote>
                 <label class="check"
                   ><input id="fee" type="checkbox" checked />技术服务费</label
                 ><strong id="service"></strong>
@@ -130,10 +193,15 @@
             <article class="export">
               <h2 data-icon="sliders">输出设置</h2>
               <label>单据模板<select id="template"></select></label>
-              <label class="check"
-                ><input type="checkbox" checked disabled />Excel 工作簿
-                <small>.xlsx</small></label
-              >
+              <small id="templateHint">钢材购销，单价含 13% 增值税</small>
+              <label class="check" data-contract>
+                <input type="checkbox" checked disabled />Word 文档
+                <small>.docx</small>
+              </label>
+              <label class="check" data-quote>
+                <input type="checkbox" checked disabled />Excel 工作簿
+                <small>.xlsx</small>
+              </label>
               <label class="check"
                 ><input id="pdf" type="checkbox" />同时生成 PDF</label
               >
@@ -167,18 +235,11 @@
       <option>月结30天</option>
       <option>月结60天</option>
     </datalist>
-    <datalist id="units">
-      <option>台</option>
-      <option>个</option>
-      <option>件</option>
-      <option>套</option>
-      <option>批</option>
-      <option>米</option>
-      <option>箱</option>
-      <option>千克</option>
-      <option>吨</option>
-      <option>其他</option>
-      <option>项</option>
+    <datalist id="transports">
+      <option>公路运输</option>
+      <option>铁路运输</option>
+      <option>水路运输</option>
+      <option>乙方自提</option>
     </datalist>
     <dialog id="modal"></dialog>
     <dialog id="ask"></dialog>

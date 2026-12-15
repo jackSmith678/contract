@@ -15,7 +15,7 @@ import (
 )
 
 type Row map[string]string
-type Template struct{ ID, Name, Kind string }
+type Template struct{ ID, Name, Kind, Ext string }
 type Store struct {
 	Revision                     int
 	Clients, Products, Companies []Row
@@ -25,10 +25,12 @@ type Store struct {
 	Prices                       map[string]Row
 }
 type Doc struct {
-	Kind, Number, Date, Delivery, Payment, Template, Client, Company, Rate, Minimum string
-	Days                                                                            int
-	Fee, PDF, Stamp, Image                                                          bool
-	Items                                                                           []Row
+	Kind, Number, Date, Delivery, Payment, Template, Client, Company, Rate, Minimum        string
+	DeliveryPlace, Transport, Freight, Recipient, RecipientPhone, Prepayment, ShippingTime string
+	PartyA, PartyB                                                                         Row
+	Days                                                                                   int
+	Fee, PDF, Stamp, Image                                                                 bool
+	Items                                                                                  []Row
 }
 type Request struct {
 	Revision                            int
@@ -47,9 +49,9 @@ type Result struct {
 }
 
 var parties = []string{"name", "contact", "phone", "address", "bank_name", "bank_account", "tax_id"}
-var products = []string{"name", "model", "unit", "price"}
+var products = []string{"name", "model", "material", "remark", "qty", "price", "amount"}
 var partyHeaders = []string{"公司名称", "联系人", "电话", "地址", "开户银行", "银行账号", "税号"}
-var productHeaders = []string{"商品名称", "规格型号", "单位", "单价(元)"}
+var productHeaders = []string{"品名", "规格", "材质", "备注", "数量", "单价", "金额"}
 var fields = map[string][]string{"Clients": parties, "Companies": parties, "Products": products}
 var invalid = errors.New("参数无效，请刷新后重试")
 
@@ -74,7 +76,11 @@ func find(rows []Row, key string) Row {
 	return nil
 }
 func key(client string, r Row) string {
-	return strings.TrimSpace(client) + "||" + strings.TrimSpace(r["name"]) + "||" + strings.TrimSpace(r["model"])
+	k := strings.TrimSpace(client) + "||" + strings.TrimSpace(r["name"]) + "||" + strings.TrimSpace(r["model"])
+	if material := strings.TrimSpace(r["material"]); material != "" {
+		k += "||" + material
+	}
+	return k
 }
 func (s *Store) index() {
 	for g, cols := range fields {
@@ -120,6 +126,23 @@ func load(base string) (*Store, error) {
 	if s.Defaults == nil || s.Prices == nil {
 		return nil, invalid
 	}
+	for _, r := range s.Products {
+		if r["qty"] == "" {
+			r["qty"], r["amount"] = "1", r["price"]
+		}
+	}
+	for i, t := range s.Templates {
+		if t.Ext == "" {
+			s.Templates[i].Ext = ".xlsx"
+			if t.Kind == "合同" {
+				for _, k := range []string{"合同", "last合同"} {
+					if s.Defaults[k] == t.ID {
+						delete(s.Defaults, k)
+					}
+				}
+			}
+		}
+	}
 	return s, nil
 }
 func (s *Store) save(base string) error {
@@ -146,6 +169,28 @@ func (s *Store) save(base string) error {
 }
 
 var moneyRE = regexp.MustCompile(`^[0-9]{1,11}(\.[0-9]{1,2})?$`)
+var quantityRE = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,8})?$`)
+
+// Round each line before summing so the printed line amounts always add up.
+func calculateItem(r Row) (decimal.Decimal, decimal.Decimal, error) {
+	var qty, amount decimal.Decimal
+	if strings.TrimSpace(r["name"]) == "" {
+		return qty, amount, errors.New("品名不能为空")
+	}
+	price, e := money(r["price"])
+	if e != nil || !price.IsPositive() || price.GreaterThanOrEqual(decimal.NewFromInt(10000000)) {
+		return qty, amount, errors.New("单价应大于 0 且不超过 9999999.99，最多两位小数")
+	}
+	if quantityRE.MatchString(r["qty"]) {
+		qty, _ = decimal.NewFromString(r["qty"])
+	}
+	if !qty.IsPositive() || qty.GreaterThan(decimal.NewFromInt(9999999)) {
+		return qty, amount, errors.New("数量应大于 0 且不超过 9999999，最多八位小数")
+	}
+	amount = price.Mul(qty).Round(2)
+	r["qty"], r["price"], r["amount"] = qty.String(), price.StringFixed(2), amount.StringFixed(2)
+	return qty, amount, nil
+}
 
 func money(v string) (decimal.Decimal, error) {
 	if !moneyRE.MatchString(v) {
@@ -166,14 +211,18 @@ func (s *Store) put(group, idx string, row Row) error {
 		return errors.New("名称不能为空")
 	}
 	if group == "Products" {
-		n, e := money(r["price"])
-		if e != nil {
+		if _, ok := row["qty"]; !ok {
+			r["qty"] = "1"
+		}
+		if _, _, e := calculateItem(r); e != nil {
 			return e
 		}
-		if !n.IsPositive() || n.GreaterThan(decimal.RequireFromString("9999999.99")) {
-			return errors.New("单价应大于 0 且不超过 9999999.99")
+		// Keep the old unit available to imported quotation templates.
+		if unit := row["unit"]; unit != "" {
+			r["unit"] = unit
+		} else if prev := find(*rows, idx); prev["unit"] != "" {
+			r["unit"] = prev["unit"]
 		}
-		r["price"] = n.StringFixed(2)
 	}
 	if group == "Companies" {
 		r["seal_image"] = row["seal_image"]
@@ -187,7 +236,7 @@ func (s *Store) put(group, idx string, row Row) error {
 			pos = i
 			continue
 		}
-		if other["name"] == r["name"] && other["model"] == r["model"] {
+		if other["name"] == r["name"] && other["model"] == r["model"] && other["material"] == r["material"] {
 			return fmt.Errorf("%s 已存在", r["name"])
 		}
 	}
@@ -235,7 +284,7 @@ func (s *Store) remove(group string, ids []string) error {
 
 var labels = map[string]string{
 	"name":    "名称|公司名称|单位名称|企业名称|公司|单位|客户名称|抬头",
-	"contact": "联系人|负责人|经办人|联系", "phone": "电话|手机|联系方式|联系电话|手机号码|电话号码|联系号码|号码",
+	"contact": "联系人|代理人|委托代理人|负责人|经办人|联系", "phone": "电话|手机|联系方式|联系电话|手机号码|电话号码|联系号码|号码",
 	"address":   "地址|单位地址|公司地址|详细地址|住所|所在地|注册地址",
 	"bank_name": "开户银行|开户行|银行名称|银行", "bank_account": "账号|银行账号|账户|银行账户|账户号码|银行帐号|帐号",
 	"tax_id": "税号|纳税人识别号|税务登记号|纳税识别号|统一社会信用代码",

@@ -90,7 +90,7 @@ func (a *App) action(q Request) (res Result, e error) {
 		} else if kindOK(q.Kind) {
 			ok := q.ID == ""
 			for _, t := range s.Templates {
-				if t.Kind == q.Kind && t.ID == q.ID {
+				if t.Kind == q.Kind && t.ID == q.ID && (t.Kind != "合同" || t.Ext == ".docx") {
 					ok = true
 				}
 			}
@@ -105,7 +105,7 @@ func (a *App) action(q Request) (res Result, e error) {
 	case "removeTemplate":
 		for i, t := range s.Templates {
 			if t.ID == q.ID {
-				rm = filepath.Join(a.base, "templates", t.ID+".xlsx")
+				rm = filepath.Join(a.base, "templates", t.ID+t.Ext)
 				if s.Defaults["last"+t.Kind] == t.ID {
 					delete(s.Defaults, "last"+t.Kind)
 				}
@@ -120,18 +120,24 @@ func (a *App) action(q Request) (res Result, e error) {
 			return res, invalid
 		}
 	case "reference":
-		for _, kind := range []string{"合同", "报价单"} {
-			f, err := reference(kind)
-			if err != nil {
-				return res, err
-			}
-			name, err := publishBook(a.base, kind+"模板参考", f)
-			f.Close()
-			if err != nil {
-				return res, err
-			}
-			res.Files = append(res.Files, name)
+		data, err := forms.ReadFile(wordReference)
+		if err != nil {
+			return res, err
 		}
+		contract, err := publish(a.base, "合同模板参考", ".docx", data)
+		if err != nil {
+			return res, err
+		}
+		f, err := quoteReference()
+		if err != nil {
+			return res, err
+		}
+		defer f.Close()
+		quote, err := publishBook(a.base, "报价单模板参考", f)
+		if err != nil {
+			return res, err
+		}
+		res.Files = []string{contract, quote}
 		return res, nil
 	case "generate":
 		a.progressTo(5)
@@ -161,7 +167,7 @@ func (a *App) action(q Request) (res Result, e error) {
 			}
 			seal = filepath.Join(a.base, "seals", filepath.Base(name))
 		}
-		b, err := makePDF(q.Data, seal, q.Doc.Image, a.progressTo)
+		b, err := makePDF(q.Data, ".xlsx", seal, q.Doc.Image, a.progressTo)
 		if err != nil {
 			return res, err
 		}
@@ -174,7 +180,7 @@ func (a *App) action(q Request) (res Result, e error) {
 		}
 		path := filepath.Join(a.base, q.Group)
 		if q.Name != "" {
-			if q.Group != "output" || filepath.Base(q.Name) != q.Name || !contains([]string{".xlsx", ".pdf"}, filepath.Ext(q.Name)) {
+			if q.Group != "output" || filepath.Base(q.Name) != q.Name || !contains([]string{".docx", ".xlsx", ".pdf"}, filepath.Ext(q.Name)) {
 				return res, invalid
 			}
 			path = filepath.Join(path, q.Name)

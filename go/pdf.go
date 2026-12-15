@@ -27,15 +27,19 @@ func office() string {
 	}
 	return ""
 }
-func convert(ctx context.Context, dir string) error {
-	src := filepath.Join(dir, "input.xlsx")
+func convert(ctx context.Context, dir, ext string) error {
+	src := filepath.Join(dir, "input"+ext)
+	format := "pdf:calc_pdf_Export"
+	if ext == ".docx" {
+		format = "pdf:writer_pdf_Export"
+	}
 	if exe := office(); exe != "" {
 		profile := filepath.ToSlash(filepath.Join(dir, "profile"))
 		if runtime.GOOS == "windows" {
 			profile = "/" + profile
 		}
 		u := url.URL{Scheme: "file", Path: profile}
-		cmd := exec.CommandContext(ctx, exe, "-env:UserInstallation="+u.String(), "--headless", "--convert-to", "pdf:calc_pdf_Export", "--outdir", dir, src)
+		cmd := exec.CommandContext(ctx, exe, "-env:UserInstallation="+u.String(), "--headless", "--convert-to", format, "--outdir", dir, src)
 		// Some headless macOS distributions omit Chinese system fonts.
 		// Limit the fontconfig override to this conversion process.
 		if runtime.GOOS == "darwin" && os.Getenv("FONTCONFIG_FILE") == "" {
@@ -51,6 +55,9 @@ func convert(ctx context.Context, dir string) error {
 			return fmt.Errorf("LibreOffice 转换失败 %s %v", b, e)
 		}
 		return nil
+	}
+	if ext == ".docx" {
+		return fmt.Errorf("Word 转 PDF 需要 LibreOffice")
 	}
 	if runtime.GOOS == "windows" {
 		cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference="Stop"
@@ -94,19 +101,19 @@ func raster(ctx context.Context, dir, path string) (string, error) {
 	out := filepath.Join(dir, "image.pdf")
 	return out, pdf.OutputFileAndClose(out)
 }
-func makePDF(data []byte, seal string, image bool, progress func(int)) ([]byte, error) {
+func makePDF(data []byte, ext, seal string, image bool, progress func(int)) ([]byte, error) {
 	dir, e := os.MkdirTemp("", "contractg-*")
 	if e != nil {
 		return nil, e
 	}
 	defer os.RemoveAll(dir)
-	if e = os.WriteFile(filepath.Join(dir, "input.xlsx"), data, 0600); e != nil {
+	if e = os.WriteFile(filepath.Join(dir, "input"+ext), data, 0600); e != nil {
 		return nil, e
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	progress(20)
-	if e = convert(ctx, dir); e != nil {
+	if e = convert(ctx, dir, ext); e != nil {
 		return nil, e
 	}
 	progress(55)
@@ -120,7 +127,18 @@ func makePDF(data []byte, seal string, image bool, progress func(int)) ([]byte, 
 	}
 	if seal != "" {
 		stamped := filepath.Join(dir, "seal.pdf")
-		if e = api.AddImageWatermarksFile(ctx, path, stamped, nil, true, seal, "pos:br, off:-80 80, scale:0.20 rel, rot:0, opacity:1", nil); e != nil {
+		var pages []string
+		position := "pos:br, off:-80 80, scale:0.20 rel"
+		if ext == ".docx" {
+			// The supplier signs in the left column of the final page.
+			count, err := api.PageCountFile(ctx, path)
+			if err != nil {
+				return nil, err
+			}
+			pages = []string{fmt.Sprint(count)}
+			position = "pos:bl, off:130 35, scale:0.17 rel"
+		}
+		if e = api.AddImageWatermarksFile(ctx, path, stamped, pages, true, seal, position, nil); e != nil {
 			return nil, e
 		}
 		path = stamped
@@ -149,38 +167,45 @@ func (s *Store) generate(base string, d Doc, progress func(int)) (Result, error)
 		}
 		seal = filepath.Join(base, "seals", filepath.Base(name))
 	}
-	f, e := s.workbook(base, d, ctx)
-	if e != nil {
-		return res, e
-	}
-	defer f.Close()
-	b, e := f.WriteToBuffer()
-	if e != nil {
-		return res, e
-	}
-	num := ctx["合同编号完整"]
-	if d.Kind == "报价单" {
-		num = ctx["报价单编号"]
+	var data []byte
+	ext, format, num := ".docx", "Word", ctx["合同编号"]
+	if d.Kind == "合同" {
+		data, e = s.contract(base, d, ctx)
+		if e != nil {
+			return res, e
+		}
+	} else {
+		ext, format, num = ".xlsx", "Excel", ctx["报价单编号"]
+		f, e := s.workbook(base, d, ctx)
+		if e != nil {
+			return res, e
+		}
+		defer f.Close()
+		b, e := f.WriteToBuffer()
+		if e != nil {
+			return res, e
+		}
+		data = b.Bytes()
 	}
 	name := strings.Join([]string{safe(ctx["甲方名称"]), safe(ctx["乙方名称"]), safe(d.Date), safe(num), d.Kind}, "_")
-	file, e := publish(base, name, ".xlsx", b.Bytes())
+	file, e := publish(base, name, ext, data)
 	if e != nil {
 		return res, e
 	}
 	res.Files = []string{file}
+	s.record(d)
 	if d.PDF || d.Stamp || d.Image {
-		out, err := makePDF(b.Bytes(), seal, d.Image, progress)
+		out, err := makePDF(data, ext, seal, d.Image, progress)
 		if err != nil {
-			res.Message = "Excel 已生成，PDF 失败：" + err.Error()
+			res.Message = format + " 已生成，PDF 失败：" + err.Error()
 			return res, nil
 		}
-		file, err = publish(base, strings.TrimSuffix(file, ".xlsx"), ".pdf", out)
+		file, err = publish(base, strings.TrimSuffix(file, ext), ".pdf", out)
 		if err != nil {
-			res.Message = "Excel 已生成，PDF 未保存：" + err.Error()
+			res.Message = format + " 已生成，PDF 未保存：" + err.Error()
 			return res, nil
 		}
 		res.Files = append(res.Files, file)
 	}
-	s.record(d)
 	return res, nil
 }

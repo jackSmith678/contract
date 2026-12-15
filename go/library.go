@@ -42,6 +42,12 @@ func (s *Store) importRows(group string, data []byte) (string, error) {
 	keys := map[int]string{}
 	for i, v := range rows[0] {
 		v = strings.TrimSpace(strings.ReplaceAll(v, "*", ""))
+		if group == "Products" && itemKey(v) == "unit" {
+			keys[i] = "unit"
+		}
+		if (group == "Clients" || group == "Companies") && (v == "代理人" || v == "委托代理人") {
+			keys[i] = "contact"
+		}
 		for j, h := range titles(group) {
 			if v == h || v == fields[group][j] || group == "Products" && itemKey(v) == fields[group][j] {
 				keys[i] = fields[group][j]
@@ -62,6 +68,10 @@ func (s *Store) importRows(group string, data []byte) (string, error) {
 		}
 		if group == "Products" {
 			r["price"] = strings.ReplaceAll(r["price"], ",", "")
+			r["qty"] = strings.ReplaceAll(r["qty"], ",", "")
+			if r["qty"] == "" {
+				r["qty"] = "1"
+			}
 		}
 		if e = s.put(group, "", r); e != nil {
 			bad = append(bad, fmt.Sprintf("第 %d 行 %s", i+2, e))
@@ -93,7 +103,7 @@ func (s *Store) export(base, group string) (string, error) {
 	for i, h := range titles(group) {
 		a := axis(i+1, 1)
 		col, _ := x.ColumnNumberToName(i + 1)
-		if i == 0 || group == "Products" && i == 3 {
+		if i == 0 || group == "Products" && fields[group][i] == "price" {
 			h += "*"
 		}
 		if e = f.SetCellStr(sh, a, h); e != nil {
@@ -135,6 +145,31 @@ func (s *Store) addTemplate(base, kind, name string, data []byte, def bool) erro
 			return errors.New("该名称已被使用")
 		}
 	}
+	t := Template{ID: id(), Name: name, Kind: kind, Ext: ".xlsx"}
+	if kind == "合同" {
+		t.Ext = ".docx"
+		_, src, e := openWord(data)
+		if e != nil {
+			return e
+		}
+		if _, e = renderWordXML(src, nil, nil); e != nil {
+			return e
+		}
+	} else if e := validateQuote(data); e != nil {
+		return e
+	}
+	if e := os.WriteFile(filepath.Join(base, "templates", t.ID+t.Ext), data, 0600); e != nil {
+		return e
+	}
+	s.Templates = append(s.Templates, t)
+	if def {
+		s.Defaults[kind] = t.ID
+		delete(s.Defaults, "last"+kind)
+	}
+	return nil
+}
+
+func validateQuote(data []byte) error {
 	f, e := x.OpenReader(bytes.NewReader(data))
 	if e != nil {
 		return e
@@ -152,15 +187,6 @@ func (s *Store) addTemplate(base, kind, name string, data []byte, def bool) erro
 	}
 	if !found {
 		return errors.New("未检测到商品行，请使用参考模板")
-	}
-	t := Template{id(), name, kind}
-	if e = os.WriteFile(filepath.Join(base, "templates", t.ID+".xlsx"), data, 0600); e != nil {
-		return e
-	}
-	s.Templates = append(s.Templates, t)
-	if def {
-		s.Defaults[kind] = t.ID
-		delete(s.Defaults, "last"+kind)
 	}
 	return nil
 }
@@ -245,6 +271,10 @@ func (s *Store) migrate(base, from string) (string, error) {
 				name = strings.TrimSuffix(filepath.Base(path), ".xlsx")
 			}
 			if !strings.HasSuffix(path, ".xlsx") {
+				continue
+			}
+			if k == "合同" {
+				messages = append(messages, "旧版 Excel 合同模板保留在原目录，新合同使用 Word 模板。")
 				continue
 			}
 			b, e = os.ReadFile(filepath.Join(from, "templates", filepath.Base(path)))

@@ -40,35 +40,85 @@ const { chromium } = require("playwright"),
       await p.waitForSelector("#company option", { state: "attached" });
 
       await act("newCompany");
-      await fill("f_name", "云岭科技有限公司");
+      await fill("f_name", "云岭钢材有限公司");
+      await fill("f_contact", "周经理");
+      await fill("f_bank_name", "示例银行城东支行");
+      await fill("f_bank_account", "0001000200030004");
+      await fill("f_tax_id", "TEST00000000000001");
+      await fill("f_phone", "010-00000001");
       await save();
       await act("newClient");
       await fill(
         "raw",
-        "公司名称：海川设备有限公司\n税号：913300000000000001\n联系人：张经理",
+        "公司名称：海川设备有限公司\n税号：TEST00000000000002\n联系人：张经理\n电话：010-00000002\n地址：示例市工业园区一号仓库\n开户行：示例银行城西支行\n账号：0003000200010000",
       );
       await act("parse");
       await p.waitForFunction(
         () => document.querySelector("#f_tax_id").value.length > 0,
       );
       await save();
+      assert.equal(await p.inputValue("#recipient"), "张经理");
+      assert.equal(await p.inputValue("#A_bank_account"), "0001000200030004");
+      assert.equal(await p.inputValue("#B_tax_id"), "TEST00000000000002");
+      assert.equal(
+        await p.inputValue("#deliveryPlace"),
+        "示例市工业园区一号仓库",
+      );
+      await fill("number", "HT-EXAMPLE-001");
+      await fill("recipient", "王师傅");
+      await fill("recipientPhone", "010-00000003");
+      await fill("A_contact", "刘经理");
+      await fill("delivery", "合同签订后14日内");
+      await fill("transport", "铁路运输");
+      await p.selectOption("#freight", "乙方");
+      await fill("prepayment", "12.5");
+      await fill("shippingTime", "收到预付款后5日内");
       await act("products");
       await act("quickAdd");
-      await fill("f_name", "工业显示屏");
-      await fill("f_model", "XT-32");
-      await fill("f_price", "15001.25");
+      await fill("f_name", "不锈钢角铁");
+      await fill("f_model", "50×50×4");
+      await fill("f_material", "304");
+      await fill("f_remark", "5 支");
+      await fill("f_price", "1205.40");
+      await fill("f_qty", "3.25");
+      assert.equal(await p.inputValue("#f_amount"), "3,917.55");
       await p.click("#record button.primary");
       await p.waitForSelector("#query");
       await p.click("#modal [data-act=close]");
-      assert.equal(await p.innerText("#total"), "¥ 16,501.38");
+      assert.equal(await p.innerText("#total"), "¥ 3,917.55");
+      assert.equal(await p.innerText("#quantity"), "3.25");
+      assert.equal(await p.innerText("#advance"), "¥ 489.69");
+      assert.equal(await p.inputValue("#A_contact"), "刘经理");
+      assert.equal(await p.inputValue("#recipient"), "王师傅");
+      await p.fill('[data-field="qty"]', "0.125");
+      assert.equal(await p.innerText("#total"), "¥ 150.68");
+      await act("editLine");
+      await fill("f_qty", "3.25");
+      await save();
+      assert.equal(await p.innerText("#total"), "¥ 3,917.55");
+      assert(await p.locator("#items").getByText("304").isVisible());
       await p.evaluate(() => document.getElementById("toast").hidePopover());
-      if (process.env.PREVIEW)
-        await p.screenshot({ path: process.env.PREVIEW });
+      if (process.env.PREVIEW) {
+        await p.setViewportSize({ width: 1340, height: 1340 });
+        await p.evaluate(() => window.scrollTo(0, 0));
+        await p.screenshot({ path: process.env.PREVIEW, fullPage: true });
+        await p.setViewportSize({ width: 1340, height: 840 });
+      }
       await p.check("#pdf");
       await act("generate");
       await p.waitForSelector(".file", { timeout: 20000 });
       await p.click("#modal [data-act=close]");
+      const docx = fs
+        .readdirSync(path.join(base, "output"))
+        .find((f) => f.endsWith(".docx"));
+      assert(docx && docx.includes("HT-EXAMPLE-001_合同"));
+      if (process.env.PREVIEW)
+        fs.copyFileSync(
+          path.join(base, "output", docx),
+          path.join(path.dirname(process.env.PREVIEW), "sample.docx"),
+        );
       await p.click('[data-kind="报价单"]');
+      assert.equal(await p.innerText("#total"), "¥ 5,417.55");
       await act("generate");
       await p.waitForSelector(".file", { timeout: 20000 });
       await p.click("#modal [data-act=close]");
@@ -86,7 +136,7 @@ const { chromium } = require("playwright"),
         }
       }
       await act("nav", "Products");
-      await fill("search", "gyxsp");
+      await fill("search", "bxgjt");
       assert(await p.locator("tbody tr").count());
       await act("export");
       await p.waitForSelector(".file");
@@ -98,16 +148,25 @@ const { chromium } = require("playwright"),
       await act("addTemplate");
       await p.setInputFiles(
         "#templateFile",
-        path.join(base, "output", "合同模板参考.xlsx"),
+        path.join(base, "output", "合同模板参考.docx"),
       );
       await p.check("#defaultTemplate");
       await act("saveTemplate");
       await p.waitForSelector("[data-act=deleteTemplate]");
+      await act("nav", "Editor");
+      await p.click('[data-kind="合同"]');
+      await p.uncheck("#pdf");
+      assert.notEqual(await p.inputValue("#template"), "");
+      await act("generate");
+      await p.waitForSelector(".file");
+      assert((await p.innerText(".file")).endsWith(".docx"));
+      await p.click("#modal [data-act=close]");
+      await act("nav", "Templates");
       await act("deleteTemplate");
       await act("yes");
       await p.waitForSelector("[data-act=deleteTemplate]", { state: "hidden" });
       await act("nav", "PDF");
-      await p.setInputFiles("#excel", "forms/合同模板参考.xlsx");
+      await p.setInputFiles("#excel", "forms/报价单模板参考.xlsx");
       await p.waitForSelector("#converted button", { timeout: 20000 });
 
       await act("nav", "Products");
@@ -123,12 +182,16 @@ const { chromium } = require("playwright"),
       await p.waitForSelector("#modal pre");
       await p.click("#modal [data-act=close]");
       assert.equal(await p.locator("#rows tbody tr").count(), 1);
+      assert((await p.innerText("#rows")).includes("3.25"));
+      assert((await p.innerText("#rows")).includes("3917.55"));
       await act("nav", "Clients");
       await fill("search", "hcsb");
       assert.equal(await p.locator("#rows tbody tr").count(), 1);
       await p.reload();
-      await p.waitForSelector("#valid");
-      assert.equal(await p.locator("#kind .active").innerText(), "报价单");
+      await p.waitForSelector("#company option", { state: "attached" });
+      assert.equal(await p.locator("#kind .active").innerText(), "合同");
+      assert.equal(await p.inputValue("#A_contact"), "周经理");
+      assert.equal(await p.inputValue("#template"), "");
       assert.deepEqual(errors, []);
       console.log("browser workflows passed");
     } finally {
