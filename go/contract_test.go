@@ -48,8 +48,8 @@ func contractText(t *testing.T, path string) string {
 func TestWordContract(t *testing.T) {
 	base, s, d := sample(t)
 	d.Items = []Row{
-		{"name": "304不锈钢角铁", "model": "50*50*4", "material": "Q23B", "remark": "5支", "qty": "3.25", "price": "1205.4"},
-		{"name": "甲<&>乙", "model": "50*50*3", "material": "Q96B", "remark": "1支", "qty": "1.65", "price": "2046"},
+		{"name": "304不锈钢角铁", "model": "50*50*4", "material": "Q23B", "pieces": "5", "remark": "按图切割", "qty": "3.25", "price": "1205.4"},
+		{"name": "甲<&>乙", "model": "50*50*3", "material": "Q96B", "pieces": "1支", "remark": "/", "qty": "1.65", "price": "2046"},
 	}
 	d.PartyA = Row{"contact": "张经理", "bank_name": "甲行", "bank_account": "000123", "tax_id": "税甲", "phone": "010-1234"}
 	d.PartyB = Row{"contact": "李经理", "bank_name": "乙行", "bank_account": "009876", "phone": "020-5678"}
@@ -75,8 +75,8 @@ func TestWordContract(t *testing.T) {
 		}
 		text := contractText(t, filepath.Join(base, "output", res.Files[0]))
 		for _, want := range []string{"物资购销合同", "合同编号：" + d.Number + "甲方（供方）：测试公司乙方（需方）：测试客户",
-			"序号|品名|规格|材质|备注|数量|单价|金额|", "1|304不锈钢角铁|50*50*4|Q23B|5支|3.25|1205.40|3917.55|",
-			"2|甲<&>乙|50*50*3|Q96B|1支|1.65|2046.00|3375.90|", "合计||4.9||7293.45|", "柒仟贰佰玖拾叁元肆角伍分（¥：7293.45）",
+			"序号|品名|规格|材质|支数|数量(T)|单价(元/T)|金额|备注|", "1|304不锈钢角铁|50*50*4|Q23B|5支|3.25|1205.40|3917.55|按图切割|",
+			"2|甲<&>乙|50*50*3|Q96B|1支|1.65|2046.00|3375.90|/|", "合计||4.9||7293.45||", "柒仟贰佰玖拾叁元肆角伍分（¥：7293.45）",
 			d.Delivery, d.DeliveryPlace, d.Transport, "运输费用由 乙方 承担", d.Recipient + "（" + d.RecipientPhone + "）", "12.5%", d.ShippingTime,
 			"委托代理人：张经理|委托代理人：李经理", "开户银行：甲行|开户银行：乙行", "账号：000123|账号：009876", "税号：税甲|税号：T01", "电话：010-1234|电话：020-5678", "九、其他约定事项"} {
 			if !strings.Contains(text, want) {

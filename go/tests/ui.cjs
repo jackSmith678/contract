@@ -80,13 +80,17 @@ const { chromium } = require("playwright"),
       await fill("f_name", "不锈钢角铁");
       await fill("f_model", "50×50×4");
       await fill("f_material", "304");
-      await fill("f_remark", "5 支");
+      await fill("f_pieces", "5");
+      await fill("f_remark", "按图切割");
       await fill("f_price", "1205.40");
       await fill("f_qty", "3.25");
       assert.equal(await p.inputValue("#f_amount"), "3,917.55");
       await p.click("#record button.primary");
       await p.waitForSelector("#query");
       await p.click("#modal [data-act=close]");
+      assert.equal(await p.innerText("#total"), "¥ 3,917.55");
+      assert.equal(await p.inputValue('[data-field="pieces"]'), "5");
+      await p.fill('[data-field="pieces"]', "6");
       assert.equal(await p.innerText("#total"), "¥ 3,917.55");
       assert.equal(await p.innerText("#quantity"), "3.25");
       assert.equal(await p.innerText("#advance"), "¥ 489.69");
@@ -113,6 +117,9 @@ const { chromium } = require("playwright"),
       assert.equal(await p.inputValue("#prepayment"), "12.5");
       assert.equal(await p.innerText("#advance"), "¥ 18.84");
       await act("editLine");
+      assert.equal(await p.inputValue("#f_pieces"), "6");
+      assert.equal(await p.inputValue("#f_remark"), "按图切割");
+      await fill("f_pieces", "5");
       await fill("f_qty", "3.25");
       await save();
       assert.equal(await p.innerText("#total"), "¥ 3,917.55");
@@ -224,6 +231,8 @@ const { chromium } = require("playwright"),
       assert.equal(await p.locator("#rows tbody tr").count(), 1);
       assert((await p.innerText("#rows")).includes("3.25"));
       assert((await p.innerText("#rows")).includes("3917.55"));
+      assert.equal(await p.innerText("#rows tbody td:nth-child(5)"), "5");
+      assert((await p.innerText("#rows")).includes("按图切割"));
       await act("nav", "Clients");
       await fill("search", "hcsb");
       assert.equal(await p.locator("#rows tbody tr").count(), 1);

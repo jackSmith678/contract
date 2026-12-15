@@ -138,7 +138,7 @@ func TestInvalidItems(t *testing.T) {
 func TestMaterialAndProductDefaults(t *testing.T) {
 	base, s, d := sample(t)
 	for _, material := range []string{"304", "316"} {
-		check(t, s.put("Products", "", Row{"name": "板材", "model": "S", "material": material, "remark": "含税", "qty": "3.125", "price": "1.00", "amount": "999"}))
+		check(t, s.put("Products", "", Row{"name": "板材", "model": "S", "material": material, "pieces": "5 支", "remark": "含税", "qty": "3.125", "price": "1.00", "amount": "999"}))
 	}
 	d.Items = s.Products
 	d.Items[1]["price"] = "2"
@@ -159,8 +159,44 @@ func TestMaterialAndProductDefaults(t *testing.T) {
 	_, e = dest.importRows("Products", data)
 	check(t, e)
 	r := dest.Products[0]
-	if len(dest.Products) != 2 || r["qty"] != "3.125" || r["material"] != "304" || r["remark"] != "含税" || r["amount"] != "3.13" {
+	if len(dest.Products) != 2 || r["pieces"] != "5" || r["qty"] != "3.125" || r["material"] != "304" || r["remark"] != "含税" || r["amount"] != "3.13" {
 		t.Fatal(dest.Products)
+	}
+}
+
+func TestPieceCount(t *testing.T) {
+	_, s, d := sample(t)
+	item := d.Items[0]
+	for _, input := range []string{"0", "-2", "1.5", "支", "5支支"} {
+		item["pieces"] = input
+		if _, err := s.context(d); err == nil {
+			t.Errorf("accepted invalid piece count %q", input)
+		}
+	}
+	for input, want := range map[string]string{"": "", "  ": "", "5": "5支", "005 支": "5支"} {
+		item["pieces"] = input
+		ctx, err := s.context(d)
+		check(t, err)
+		if itemText(item, "pieces") != want || ctx["数量合计"] != "3" || ctx["合计金额"] != "15001.25" {
+			t.Fatalf("pieces=%q, item=%v, totals=%v", input, item, ctx)
+		}
+	}
+}
+
+func TestImportPreviousProductColumns(t *testing.T) {
+	_, s, _ := sample(t)
+	f := x.NewFile()
+	defer f.Close()
+	sh := f.GetSheetName(0)
+	check(t, f.SetSheetRow(sh, "A1", &[]string{"品名*", "规格", "材质", "备注", "数量", "单价*", "金额"}))
+	check(t, f.SetSheetRow(sh, "A2", &[]string{"角铁", "50×50×4", "304", "5 支", "3.25", "1205.4", "3917.55"}))
+	data, err := f.WriteToBuffer()
+	check(t, err)
+	_, err = s.importRows("Products", data.Bytes())
+	check(t, err)
+	item := s.Products[0]
+	if item["pieces"] != "" || item["remark"] != "5 支" || item["qty"] != "3.25" || item["amount"] != "3917.55" {
+		t.Fatal(item)
 	}
 }
 

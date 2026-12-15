@@ -482,6 +482,9 @@ td input {
 td input[data-field="qty"] {
   width: 76px;
 }
+td input[data-field="pieces"] {
+  width: 54px;
+}
 td small {
   display: block;
 }
@@ -712,7 +715,8 @@ pre {
 #items td {
   padding-inline: 7px;
 }
-#items td:nth-child(-n + 4) {
+#items td:nth-child(-n + 3),
+#items td:nth-child(8) {
   white-space: normal;
   overflow-wrap: anywhere;
   min-width: 4em;

@@ -79,10 +79,11 @@ const product = {
   name: "品名",
   model: "规格",
   material: "材质",
-  remark: "备注",
-  qty: "数量",
-  price: "单价 (元)",
+  pieces: "支数",
+  qty: "数量 (T)",
+  price: "单价 (元/T)",
   amount: "金额 (元)",
+  remark: "备注",
 };
 const signature = {
   contact: "代理人",
@@ -379,6 +380,9 @@ function amount(r) {
   return (cents(r.price) * quantity(r.qty) + qtyScale / 2n) / qtyScale;
 }
 function validateItem(row) {
+  const pieces = (row.pieces || "").trim();
+  if (pieces && !/^0*[1-9]\d*\s*支?$/.test(pieces))
+    throw Error("支数请填写正整数或留空");
   if (!quantity(row.qty))
     throw Error("数量应大于 0 且不超过 9999999，最多八位小数");
   if (!cents(row.price) || cents(row.price) > 999999999n)
@@ -432,22 +436,26 @@ function totals() {
 function lines() {
   $("count").textContent = items.length;
   $("items").innerHTML =
-    "<table><thead><tr><th>品名</th><th>规格</th><th>材质</th><th>备注</th><th>数量</th><th>单价 (元)</th><th>金额 (元)</th><th>操作</th></tr></thead><tbody>" +
+    "<table><thead><tr><th>" +
+    Object.values(product).join("</th><th>") +
+    "</th><th>操作</th></tr></thead><tbody>" +
     items
       .map(
         (r, i) =>
           '<tr data-line="' +
           i +
           '">' +
-          ["name", "model", "material", "remark"]
+          ["name", "model", "material"]
             .map((k) => "<td>" + h(r[k]) + "</td>")
             .join("") +
-          ["qty", "price"]
+          ["pieces", "qty", "price"]
             .map(
               (k) =>
                 '<td><input aria-label="' +
-                (k === "qty" ? "数量" : "单价") +
-                '" inputmode="decimal" data-field="' +
+                product[k].split(" ")[0] +
+                '" inputmode="' +
+                (k === "pieces" ? "numeric" : "decimal") +
+                '" data-field="' +
                 k +
                 '" value="' +
                 h(r[k]) +
@@ -457,6 +465,8 @@ function lines() {
           '<td id="amt' +
           i +
           '"></td><td>' +
+          h(r.remark) +
+          "</td><td>" +
           btn("editLine", "编辑", "text", "", i) +
           btn("removeLine", "移除", "danger", "", i) +
           "</td></tr>",
@@ -588,10 +598,11 @@ function choices() {
           h(r.name),
           h(r.model),
           h(r.material),
-          h(r.remark),
+          h(r.pieces),
           h(r.qty),
           cash(cents(price)) + (previous ? "<small>客户最近单价</small>" : ""),
           cash(amount({ price, qty: r.qty })),
+          h(r.remark),
         ];
       }
       const select = btn(
@@ -624,6 +635,7 @@ function select(id) {
     name: r.name,
     model: r.model,
     material: r.material || "",
+    pieces: r.pieces || "",
     unit: r.unit,
     price: recent(r) ?? r.price,
     qty: r.qty || "1",
@@ -659,8 +671,8 @@ function viewRows() {
     rows.sort(
       (a, b) =>
         direction *
-        (["price", "qty", "amount"].includes(sortBy)
-          ? +a[sortBy] - Number(b[sortBy])
+        (["pieces", "price", "qty", "amount"].includes(sortBy)
+          ? Number(a[sortBy] || 0) - Number(b[sortBy] || 0)
           : String(a[sortBy] || "").localeCompare(b[sortBy] || "", "zh-CN")),
     );
   return rows;
@@ -756,6 +768,9 @@ function edit(g, id = "", back = "") {
         '" ' +
         (required ? "required" : "") +
         (k === "amount" ? " readonly" : "") +
+        (k === "pieces"
+          ? ' inputmode="numeric" placeholder="选填，例 5"'
+          : "") +
         (["qty", "price"].includes(k) ? ' inputmode="decimal"' : "") +
         ' value="' +
         h(row[k] ?? (k === "qty" ? "1" : "")) +
@@ -910,7 +925,7 @@ function templates() {
     (tk === "合同"
       ? "合同使用 Word（.docx）模板。甲方是供方，乙方是需方。\n内置条款适用于钢材购销，单价含 13% 增值税。可导出参考模板，修改条款后重新导入。"
       : "报价单使用 Excel（.xlsx）模板。可导出参考模板，修改版式和条款后重新导入。") +
-    "\n将 {{品名}}、{{规格}}、{{材质}}、{{备注}}、{{数量}}、{{单价}}、{{金额}} 放在同一行。\n请保留所需的占位符，并核对固定文字和签章区域。</pre></article>";
+    "\n将 {{品名}}、{{规格}}、{{材质}}、{{支数}}、{{数量}}、{{单价}}、{{金额}}、{{备注}} 放在同一行。\n{{支数}} 自动带上“支”字，未填写时留空。请核对固定文字和签章区域。</pre></article>";
 }
 function pdfPage() {
   $("page").innerHTML =

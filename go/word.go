@@ -78,7 +78,7 @@ func renderWordXML(src []byte, ctx Row, items []Row) ([]byte, error) {
 			}
 			val, ok := ctx[field.key]
 			if k := itemKey(field.key); k != "" && item != nil {
-				val, ok = item[k], true
+				val, ok = itemText(item, k), true
 			}
 			if !ok && ctx != nil {
 				if field.key == "预付款" {

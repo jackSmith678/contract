@@ -125,7 +125,7 @@ func TestQuotationFraction(t *testing.T) {
 	base, s, d := sample(t)
 	d.Kind = "报价单"
 	d.Fee = false
-	d.Items = []Row{{"name": "钢板", "model": "1.0", "material": "304", "remark": "测试备注", "qty": "0.125", "price": "1"}}
+	d.Items = []Row{{"name": "钢板", "model": "1.0", "material": "304", "pieces": "5", "remark": "测试备注", "qty": "0.125", "price": "1"}}
 	res, e := s.generate(base, d, func(int) {})
 	check(t, e)
 	f, e := x.OpenFile(filepath.Join(base, "output", res.Files[0]))
@@ -133,8 +133,8 @@ func TestQuotationFraction(t *testing.T) {
 	defer f.Close()
 	sh := f.GetSheetName(0)
 	for cell, want := range map[string]string{
-		"A14": "序号", "B14": "品名", "C14": "规格", "D14": "材质", "E14": "备注", "F14": "数量", "G14": "单价", "H14": "金额",
-		"D15": "304", "E15": "测试备注", "F15": "0.125", "G15": "1", "H15": "0.13",
+		"A14": "序号", "B14": "品名", "C14": "规格", "D14": "材质", "E14": "支数", "F14": "数量(T)", "G14": "单价(元/T)", "H14": "金额", "I14": "备注",
+		"D15": "304", "E15": "5支", "F15": "0.125", "G15": "1", "H15": "0.13", "I15": "测试备注",
 		"A18": "合计", "F18": "0.125", "H18": "0.13", "A19": "金额（大写）", "C19": "零元壹角叁分",
 		"A20": "备注：单价均含13%增值税",
 	} {

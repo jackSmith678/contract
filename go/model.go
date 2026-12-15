@@ -50,9 +50,9 @@ type Result struct {
 }
 
 var parties = []string{"name", "contact", "phone", "address", "bank_name", "bank_account", "tax_id"}
-var products = []string{"name", "model", "material", "remark", "qty", "price", "amount"}
+var products = []string{"name", "model", "material", "pieces", "qty", "price", "amount", "remark"}
 var partyHeaders = []string{"公司名称", "联系人", "电话", "地址", "开户银行", "银行账号", "税号"}
-var productHeaders = []string{"品名", "规格", "材质", "备注", "数量", "单价", "金额"}
+var productHeaders = []string{"品名", "规格", "材质", "支数", "数量(T)", "单价(元/T)", "金额", "备注"}
 var fields = map[string][]string{"Clients": parties, "Companies": parties, "Products": products}
 var invalid = errors.New("参数无效，请刷新后重试")
 
@@ -171,12 +171,23 @@ func (s *Store) save(base string) error {
 
 var moneyRE = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?$`)
 var quantityRE = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,8})?$`)
+var piecesRE = regexp.MustCompile(`^0*([1-9][0-9]*)\s*支?$`)
 
 // Round each line before summing so the printed line amounts always add up.
 func calculateItem(r Row) (decimal.Decimal, decimal.Decimal, error) {
 	var qty, amount decimal.Decimal
 	if strings.TrimSpace(r["name"]) == "" {
 		return qty, amount, errors.New("品名不能为空")
+	}
+	// Piece count is optional and independent of the weight used for pricing.
+	if pieces := strings.TrimSpace(r["pieces"]); pieces != "" {
+		match := piecesRE.FindStringSubmatch(pieces)
+		if match == nil {
+			return qty, amount, errors.New("支数请填写正整数或留空")
+		}
+		r["pieces"] = match[1]
+	} else {
+		r["pieces"] = ""
 	}
 	price, e := money(r["price"])
 	if e != nil || !price.IsPositive() || price.GreaterThanOrEqual(decimal.NewFromInt(10000000)) {

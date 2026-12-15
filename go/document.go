@@ -22,10 +22,11 @@ import (
 var forms embed.FS
 var itemLabels = [][]string{
 	{"序号", "编号", "NO", "NO.", "INDEX"}, {"品名", "商品名称", "产品名称", "名称", "NAME"},
-	{"规格", "型号", "规格型号", "MODEL"}, {"材质", "材料", "MATERIAL"}, {"数量", "QTY"},
-	{"单价", "单价(元)", "价格", "单价（元）", "UNIT PRICE", "PRICE"}, {"金额", "金额(元)", "TOTAL", "AMOUNT"}, {"备注", "REMARK", "REMARKS"}, {"单位", "计量单位", "UNIT"},
+	{"规格", "型号", "规格型号", "MODEL"}, {"材质", "材料", "MATERIAL"}, {"支数", "支数(支)", "支数（支）", "PIECES"},
+	{"数量", "数量(T)", "数量（T）", "QTY"}, {"单价", "单价(元/T)", "单价（元/T）", "单价(元)", "价格", "单价（元）", "UNIT PRICE", "PRICE"},
+	{"金额", "金额(元)", "TOTAL", "AMOUNT"}, {"备注", "REMARK", "REMARKS"}, {"单位", "计量单位", "UNIT"},
 }
-var itemFields = []string{"index", "name", "model", "material", "qty", "price", "amount", "remark", "unit"}
+var itemFields = []string{"index", "name", "model", "material", "pieces", "qty", "price", "amount", "remark", "unit"}
 var tokenRE = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
 
 func kindOK(k string) bool     { return k == "合同" || k == "报价单" }
@@ -214,6 +215,13 @@ func itemKey(v string) string {
 	}
 	return ""
 }
+func itemText(item Row, key string) string {
+	value := item[key]
+	if key == "pieces" && value != "" {
+		return value + "支"
+	}
+	return value
+}
 func detail(rows [][]string) (int, map[int]string) {
 	best, score, header := 0, 0, 0
 	var columns map[int]string
@@ -263,7 +271,7 @@ func replace(f *x.File, sh, cell, v string, ctx Row, item Row) error {
 		}
 		if field := itemKey(k); field != "" && item != nil {
 			numeric = m == v && contains([]string{"qty", "price", "amount", "index"}, field)
-			return item[field]
+			return itemText(item, field)
 		}
 		if val, ok := ctx[k]; ok {
 			numeric = m == v && contains([]string{"合计金额", "合同总金额", "总计", "合计", "数量合计", "技术服务费", "报价有效期"}, k)
