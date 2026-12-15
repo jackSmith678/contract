@@ -25,12 +25,13 @@ type Store struct {
 	Prices                       map[string]Row
 }
 type Doc struct {
-	Kind, Number, Date, Delivery, Payment, Template, Client, Company, Rate, Minimum        string
-	DeliveryPlace, Transport, Freight, Recipient, RecipientPhone, Prepayment, ShippingTime string
-	PartyA, PartyB                                                                         Row
-	Days                                                                                   int
-	Fee, PDF, Stamp, Image                                                                 bool
-	Items                                                                                  []Row
+	Kind, Number, Date, Delivery, Payment, Template, Client, Company, Rate, Minimum string
+	DeliveryPlace, Transport, Freight, Recipient, RecipientPhone, ShippingTime      string
+	PrepaymentMode, Prepayment                                                      string
+	PartyA, PartyB                                                                  Row
+	Days                                                                            int
+	Fee, PDF, Stamp, Image                                                          bool
+	Items                                                                           []Row
 }
 type Request struct {
 	Revision                            int
@@ -168,7 +169,7 @@ func (s *Store) save(base string) error {
 	return os.Rename(f.Name(), filepath.Join(base, "store.json"))
 }
 
-var moneyRE = regexp.MustCompile(`^[0-9]{1,11}(\.[0-9]{1,2})?$`)
+var moneyRE = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?$`)
 var quantityRE = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,8})?$`)
 
 // Round each line before summing so the printed line amounts always add up.

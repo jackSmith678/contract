@@ -77,7 +77,7 @@ func TestWordContract(t *testing.T) {
 		for _, want := range []string{"物资购销合同", "合同编号：" + d.Number + "甲方（供方）：测试公司乙方（需方）：测试客户",
 			"序号|品名|规格|材质|备注|数量|单价|金额|", "1|304不锈钢角铁|50*50*4|Q23B|5支|3.25|1205.40|3917.55|",
 			"2|甲<&>乙|50*50*3|Q96B|1支|1.65|2046.00|3375.90|", "合计||4.9||7293.45|", "柒仟贰佰玖拾叁元肆角伍分（¥：7293.45）",
-			d.Delivery, d.DeliveryPlace, d.Transport, "运输费用由 乙方 承担", d.Recipient + "（" + d.RecipientPhone + "）", "12.5 %", d.ShippingTime,
+			d.Delivery, d.DeliveryPlace, d.Transport, "运输费用由 乙方 承担", d.Recipient + "（" + d.RecipientPhone + "）", "12.5%", d.ShippingTime,
 			"委托代理人：张经理|委托代理人：李经理", "开户银行：甲行|开户银行：乙行", "账号：000123|账号：009876", "税号：税甲|税号：T01", "电话：010-1234|电话：020-5678", "九、其他约定事项"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("missing %q in %s", want, text)
@@ -167,5 +167,61 @@ func TestWordSplitFields(t *testing.T) {
 	}
 	if bytes.Count(data, []byte("<w:tr>")) != 2 {
 		t.Fatal(string(data))
+	}
+}
+
+func TestPrepaymentModes(t *testing.T) {
+	base, s, d := sample(t)
+	d.Items = []Row{{"name": "钢板", "qty": "1.25", "price": "100.04"}} // 125.05
+	for _, tc := range []struct{ mode, input, amount, term string }{
+		{"", "10", "12.51", "合同总金额的10%"},
+		{"percent", "12.50", "15.63", "合同总金额的12.5%"},
+		{"fixed", "100.5", "100.50", "人民币 100.50 元"},
+		{"fixed", "125.05", "125.05", "人民币 125.05 元"},
+		{"fixed", "0", "0.00", "人民币 0.00 元"},
+	} {
+		d.PrepaymentMode, d.Prepayment = tc.mode, tc.input
+		ctx, e := s.context(d)
+		check(t, e)
+		if ctx["预付款金额"] != tc.amount || ctx["合计金额"] != "125.05" {
+			t.Fatalf("%+v: %v", tc, ctx)
+		}
+		res, e := s.generate(base, d, func(int) {})
+		check(t, e)
+		body := contractText(t, filepath.Join(base, "output", res.Files[0]))
+		if !strings.Contains(body, "支付 "+tc.term+" 作为预付款") || strings.Contains(body, "{{") {
+			t.Fatalf("%+v: %s", tc, body)
+		}
+	}
+	d.PrepaymentMode = "fixed"
+	for _, v := range []string{"", "-0.01", "125.06", "12.345", "NaN", "1e2", "30%"} {
+		d.Prepayment = v
+		if _, e := s.context(d); e == nil {
+			t.Errorf("accepted fixed %q", v)
+		}
+	}
+	d.PrepaymentMode, d.Prepayment = "other", "10"
+	if _, e := s.context(d); e == nil {
+		t.Error("accepted unknown prepayment mode")
+	}
+}
+
+func TestFixedPaymentLegacyTemplate(t *testing.T) {
+	_, s, d := sample(t)
+	d.PrepaymentMode, d.Prepayment = "fixed", "1500"
+	ctx, e := s.context(d)
+	check(t, e)
+	src := []byte(`<w:document xmlns:w="` + wordNS + `"><w:body>
+<w:p><w:r><w:t>应支付合同总金额的 </w:t></w:r><w:r><w:t>{{预付</w:t></w:r><w:r><w:t>款}} </w:t></w:r><w:r><w:t>% 作为预付款</w:t></w:r></w:p>
+<w:tbl><w:tr><w:tc><w:p><w:r><w:t>{{品名}}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+</w:body></w:document>`)
+	body, e := renderWordXML(src, ctx, d.Items)
+	check(t, e)
+	if !bytes.Contains(body, []byte("人民币 1500.00 元")) || bytes.Contains(body, []byte("%")) || bytes.Contains(body, []byte("合同总金额的")) {
+		t.Fatalf("%s", body)
+	}
+	unsafe := bytes.Replace(src, []byte("合同总金额的"), []byte("货款的"), 1)
+	if _, e = renderWordXML(unsafe, ctx, d.Items); e == nil {
+		t.Error("ambiguous legacy percentage should not receive fixed amount")
 	}
 }

@@ -29,6 +29,32 @@ var tokenRE = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
 
 func kindOK(k string) bool     { return k == "合同" || k == "报价单" }
 func axis(col, row int) string { a, _ := x.CoordinatesToCellName(col, row); return a }
+
+func (d Doc) setPrepayment(ctx Row, total decimal.Decimal) error {
+	value, err := money(strings.TrimSpace(d.Prepayment))
+	switch d.PrepaymentMode {
+	case "", "percent": // Older requests always supplied a percentage.
+		if err != nil || value.GreaterThan(decimal.NewFromInt(100)) {
+			return errors.New("预付款比例应为 0 到 100，最多两位小数")
+		}
+		ctx["预付款"] = value.String()
+		ctx["预付款说明"] = "合同总金额的" + ctx["预付款"] + "%"
+		ctx["预付款金额"] = total.Mul(value).Shift(-2).StringFixed(2)
+	case "fixed":
+		if err != nil {
+			return errors.New("预付款金额应为非负数，最多两位小数")
+		}
+		if value.GreaterThan(total) {
+			return errors.New("预付款金额不能超过合同总金额")
+		}
+		ctx["预付款金额"] = value.StringFixed(2)
+		ctx["预付款说明"] = "人民币 " + ctx["预付款金额"] + " 元"
+	default:
+		return errors.New("请选择预付款方式")
+	}
+	return nil
+}
+
 func (s *Store) context(d Doc) (Row, error) {
 	a, b := find(s.Clients, d.Client), find(s.Companies, d.Company)
 	if a == nil || b == nil || len(d.Items) == 0 {
@@ -79,11 +105,9 @@ func (s *Store) context(d Doc) (Row, error) {
 		if d.Freight != "甲方" && d.Freight != "乙方" {
 			return nil, errors.New("请选择运费承担方")
 		}
-		rate, e := money(d.Prepayment)
-		if e != nil || rate.GreaterThan(decimal.NewFromInt(100)) {
-			return nil, errors.New("预付款比例应为 0 到 100，最多两位小数")
+		if err := d.setPrepayment(ctx, total); err != nil {
+			return nil, err
 		}
-		ctx["预付款"] = rate.String()
 		ctx["金额大写"] = upperRMB(ctx["合计金额"])
 		ctx["交货地点"], ctx["运输方式"], ctx["运费承担方"] = d.DeliveryPlace, d.Transport, d.Freight
 		ctx["收货人"], ctx["收货人联系方式"], ctx["发货时间"] = d.Recipient, d.RecipientPhone, d.ShippingTime

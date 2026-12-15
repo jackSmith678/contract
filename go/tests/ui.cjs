@@ -71,6 +71,8 @@ const { chromium } = require("playwright"),
       await fill("delivery", "合同签订后14日内");
       await fill("transport", "铁路运输");
       await p.selectOption("#freight", "乙方");
+      assert(await p.isChecked("#byPercent"));
+      assert.equal(await p.inputValue("#prepayment"), "10");
       await fill("prepayment", "12.5");
       await fill("shippingTime", "收到预付款后5日内");
       await act("products");
@@ -88,10 +90,28 @@ const { chromium } = require("playwright"),
       assert.equal(await p.innerText("#total"), "¥ 3,917.55");
       assert.equal(await p.innerText("#quantity"), "3.25");
       assert.equal(await p.innerText("#advance"), "¥ 489.69");
+      await p.check("#byAmount");
+      assert(await p.isHidden("#prepayment"));
+      assert.equal(await p.inputValue("#prepaymentFixed"), "");
+      assert.equal(await p.innerText("#advance"), "—");
+      await fill("prepaymentFixed", "1000.123");
+      assert(await p.isVisible("#prepaymentError"));
+      await fill("prepaymentFixed", "1000.25");
+      assert.equal(await p.innerText("#advance"), "¥ 1,000.25");
+      assert.equal(await p.innerText("#total"), "¥ 3,917.55");
+      await p.fill('[data-field="qty"]', "2");
+      assert.equal(await p.innerText("#advance"), "¥ 1,000.25");
       assert.equal(await p.inputValue("#A_contact"), "刘经理");
       assert.equal(await p.inputValue("#recipient"), "王师傅");
       await p.fill('[data-field="qty"]', "0.125");
       assert.equal(await p.innerText("#total"), "¥ 150.68");
+      assert((await p.innerText("#prepaymentError")).includes("不能超过"));
+      await act("generate");
+      assert(await p.locator("#prepaymentFixed:focus").count());
+      assert.deepEqual(fs.readdirSync(path.join(base, "output")), []);
+      await p.check("#byPercent");
+      assert.equal(await p.inputValue("#prepayment"), "12.5");
+      assert.equal(await p.innerText("#advance"), "¥ 18.84");
       await act("editLine");
       await fill("f_qty", "3.25");
       await save();
@@ -157,10 +177,25 @@ const { chromium } = require("playwright"),
       await p.click('[data-kind="合同"]');
       await p.uncheck("#pdf");
       assert.notEqual(await p.inputValue("#template"), "");
+      await p.check("#byAmount");
+      assert.equal(await p.inputValue("#prepaymentFixed"), "1000.25");
+      assert.equal(await p.innerText("#advance"), "¥ 1,000.25");
       await act("generate");
       await p.waitForSelector(".file");
       assert((await p.innerText(".file")).endsWith(".docx"));
+      const fixed = path.join(base, "output", await p.innerText(".file"));
+      if (process.env.PREVIEW)
+        fs.copyFileSync(
+          fixed,
+          path.join(path.dirname(process.env.PREVIEW), "fixed.docx"),
+        );
       await p.click("#modal [data-act=close]");
+      await act("reset");
+      await act("yes");
+      await p.waitForSelector("#prepayment");
+      assert(await p.isChecked("#byPercent"));
+      assert.equal(await p.inputValue("#prepayment"), "10");
+      assert.equal(await p.inputValue("#prepaymentFixed"), "");
       await act("nav", "Templates");
       await act("deleteTemplate");
       await act("yes");

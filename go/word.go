@@ -9,11 +9,16 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 )
 
 const wordReference = "forms/合同模板参考.docx"
 const wordPart = "word/document.xml"
 const wordNS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+// Earlier templates kept the percentage wording and unit outside the field.
+// Treat that full expression as one field, even across multiple Word runs.
+var wordTokenRE = regexp.MustCompile(`合同总金额的[\s　]*\{\{\s*预付款\s*\}\}[\s　]*[%％]|` + tokenRE.String())
 
 // Keep the original OOXML, including run formatting and namespace prefixes.
 // A field can span several w:t elements when a user edits the template in Word.
@@ -33,8 +38,11 @@ func paragraphFields(src []byte, spans []wordSpan) []wordField {
 		text = append(text, src[span.start:span.end]...)
 	}
 	var fields []wordField
-	for _, m := range tokenRE.FindAllSubmatchIndex(text, -1) {
-		key := string(text[m[2]:m[3]])
+	for _, m := range wordTokenRE.FindAllSubmatchIndex(text, -1) {
+		key := "预付款说明"
+		if m[2] >= 0 {
+			key = string(text[m[2]:m[3]])
+		}
 		offset := 0
 		for _, span := range spans {
 			next := offset + span.end - span.start
@@ -73,6 +81,9 @@ func renderWordXML(src []byte, ctx Row, items []Row) ([]byte, error) {
 				val, ok = item[k], true
 			}
 			if !ok && ctx != nil {
+				if field.key == "预付款" {
+					return errors.New("此模板使用旧版预付款比例，请将包含百分号的比例表述替换为 {{预付款说明}}，或选择内置模板")
+				}
 				return fmt.Errorf("合同模板中有无法识别的字段 {{%s}}", field.key)
 			}
 			if e := xml.EscapeText(&out, []byte(val)); e != nil {

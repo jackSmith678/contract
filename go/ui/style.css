@@ -326,7 +326,8 @@ textarea {
   font-size: 14px;
   cursor: pointer;
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+.paymentModes input {
   accent-color: var(--blue);
   width: 16px;
   height: 16px;
@@ -385,6 +386,37 @@ strong {
   padding: 13px;
   border-radius: 9px;
   gap: 12px;
+}
+.paymentModes {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+}
+.paymentModes label {
+  cursor: pointer;
+  font-size: 13px;
+  gap: 6px;
+}
+.paymentValue {
+  position: relative;
+  margin-top: 10px;
+}
+.paymentValue input {
+  padding-right: 35px;
+  font-variant-numeric: tabular-nums;
+}
+.paymentValue span {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--dim);
+}
+#prepaymentError {
+  display: block;
+  margin-top: 6px;
+  color: #b52638;
 }
 .grand {
   border-top: 1px dashed #d4dceb;
@@ -668,13 +700,10 @@ pre {
   gap: 12px 16px;
 }
 .logistics {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   margin-top: 18px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
-}
-.place {
-  grid-column: span 2;
 }
 #parties label + label {
   margin-top: 12px;
@@ -708,11 +737,19 @@ input[readonly] {
     top: 18px;
   }
 }
+@media (min-width: 701px) {
+  .logistics label {
+    grid-column: span 2;
+  }
+  .logistics .place {
+    grid-column: span 4;
+  }
+  .logistics .recipient {
+    grid-column: span 3;
+  }
+}
 @media (max-width: 700px) {
   .logistics {
     grid-template-columns: 1fr;
-  }
-  .place {
-    grid-column: auto;
   }
 }

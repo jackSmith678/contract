@@ -353,8 +353,9 @@ function chooseClient(id) {
   refresh();
   lines();
 }
+const moneyPattern = /^\d{1,13}(\.\d{1,2})?$/;
 function cents(v) {
-  if (!/^\d{1,11}(\.\d{1,2})?$/.test(v)) return 0n;
+  if (!moneyPattern.test(v)) return 0n;
   const [a, b = ""] = v.split(".");
   return BigInt(a + b.padEnd(2, "0"));
 }
@@ -382,6 +383,29 @@ function validateItem(row) {
   if (!cents(row.price) || cents(row.price) > 999999999n)
     throw Error("单价应大于 0 且不超过 9999999.99，最多两位小数");
 }
+function prepaymentInput() {
+  return $("byAmount").checked ? $("prepaymentFixed") : $("prepayment");
+}
+function updatePrepayment(subtotal) {
+  const fixed = $("byAmount").checked;
+  const input = prepaymentInput();
+  $("prepayment").parentElement.hidden = fixed;
+  $("prepaymentFixed").parentElement.hidden = !fixed;
+  const raw = input.value.trim();
+  const value = cents(raw);
+  let error = "";
+  if (!raw) error = fixed ? "请输入预付款金额" : "请输入预付款比例";
+  else if (!moneyPattern.test(raw)) error = "请输入非负数，最多两位小数";
+  else if (!fixed && value > 10000n) error = "预付款比例不能超过 100%";
+  else if (fixed && items.length && value > subtotal)
+    error = "预付款金额不能超过合同总金额";
+  input.setCustomValidity(error);
+  $("prepaymentError").hidden = !raw || !error;
+  $("prepaymentError").textContent = error;
+  $("advance").textContent = error
+    ? "—"
+    : cash(fixed ? value : (subtotal * value + 5000n) / 10000n);
+}
 function totals() {
   let subtotal = 0n,
     qty = 0n;
@@ -399,12 +423,7 @@ function totals() {
   $("quantity").textContent =
     String(qty / qtyScale) +
     ("." + String(qty % qtyScale).padStart(8, "0")).replace(/\.?0+$/, "");
-  const percent = $("prepayment").value.trim();
-  const rate = cents(percent);
-  $("advance").textContent =
-    rate <= 10000n && /^\d{1,11}(\.\d{1,2})?$/.test(percent)
-      ? cash((subtotal * rate + 5000n) / 10000n)
-      : "—";
+  if (kind === "合同") updatePrepayment(subtotal);
   $("sub").textContent = cash(subtotal);
   $("service").textContent = cash(service);
   $("total").textContent = cash(subtotal + service);
@@ -466,7 +485,8 @@ function dataDoc() {
           Freight: $("freight").value,
           Recipient: $("recipient").value.trim(),
           RecipientPhone: $("recipientPhone").value.trim(),
-          Prepayment: $("prepayment").value.trim(),
+          PrepaymentMode: $("byAmount").checked ? "fixed" : "percent",
+          Prepayment: prepaymentInput().value.trim(),
           ShippingTime: $("shippingTime").value.trim(),
           PartyA: signatureFields("A"),
           PartyB: signatureFields("B"),
@@ -490,6 +510,7 @@ async function generate() {
     throw Error("请先选择客户、公司，并添加商品");
   items.forEach(validateItem);
   if (kind === "合同") {
+    if (!prepaymentInput().reportValidity()) return;
     for (const input of all(".logistics input, .logistics select")) {
       if (!input.value.trim()) {
         input.focus();
@@ -514,7 +535,9 @@ function reset() {
   $("signed").value = iso;
   $("quoteDelivery").value = "款到14天内";
   for (const k of ["delivery", "transport", "freight"]) $(k).value = "";
+  $("byPercent").checked = true;
   $("prepayment").value = "10";
+  $("prepaymentFixed").value = "";
   $("shippingTime").value = "收到预付款后3日内";
   $("payment").value = "款到发货";
   $("days").value = 30;
@@ -1189,7 +1212,12 @@ document.addEventListener("input", (e) => {
     items[e.target.closest("tr").dataset.line][k] = e.target.value;
     totals();
   }
-  if (["rate", "minimum", "fee", "prepayment"].includes(e.target.id)) totals();
+  if (
+    ["rate", "minimum", "fee", "prepayment", "prepaymentFixed"].includes(
+      e.target.id,
+    )
+  )
+    totals();
 });
 document.addEventListener("change", (e) => {
   const t = e.target;
@@ -1202,9 +1230,10 @@ document.addEventListener("change", (e) => {
     else chosen.delete(t.dataset.check);
     table();
   }
+  if (t.name === "prepaymentMode") totals();
   if (
-    t.id === "prepayment" &&
-    /^0+(\.0+)?$/.test(t.value) &&
+    (t === prepaymentInput() || t.name === "prepaymentMode") &&
+    /^0+(\.0+)?$/.test(prepaymentInput().value.trim()) &&
     $("shippingTime").value === "收到预付款后3日内"
   ) {
     $("shippingTime").value = "";
