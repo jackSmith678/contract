@@ -1,0 +1,6 @@
+.tools/
+workspace/
+dist/
+contractg
+*.log
+.DS_Store

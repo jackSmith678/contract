@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>contractG · 合同工作台</title>
+    <link rel="stylesheet" href="style.css" />
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <div class="brand">
+        <span data-icon="logo"></span>contract<span>G</span>
+      </div>
+      <div class="caption">业务工作台</div>
+      <nav id="nav"></nav>
+      <div class="caption">资料与设置</div>
+      <nav id="config"></nav>
+      <div class="bottom">
+        <button data-act="output" data-icon="folder">输出文件夹</button>
+        <button data-act="help" data-icon="help">帮助与关于</button>
+        <div class="status">
+          <i></i> 本地运行
+          <button title="退出" data-act="quit" data-icon="exit"></button>
+        </div>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <h1 id="title">单据生成</h1>
+        <span id="date"></span>
+        <div id="tools"></div>
+      </header>
+      <section id="editor">
+        <div class="grid">
+          <div class="stack">
+            <article>
+              <div class="bar">
+                <h2 data-icon="doc">单据信息</h2>
+                <div class="segment" id="kind">
+                  <button class="active" data-kind="合同">合同</button
+                  ><button data-kind="报价单">报价单</button>
+                </div>
+              </div>
+              <div class="fields">
+                <label
+                  >客户（甲方）
+                  <div class="entry">
+                    <button id="client" data-act="pick" class="choose">
+                      搜索或选择客户</button
+                    ><button
+                      data-act="newClient"
+                      data-icon="plus"
+                      title="新增客户"
+                    ></button></div
+                ></label>
+                <label
+                  >签约公司（乙方）
+                  <div class="entry">
+                    <select id="company"></select
+                    ><button
+                      data-act="newCompany"
+                      data-icon="plus"
+                      title="新增公司"
+                    ></button></div
+                ></label>
+                <label>单据编号<input id="number" autocomplete="off" /></label>
+                <label>签订日期<input type="date" id="signed" /></label>
+                <label
+                  >交货时间<input id="delivery" value="款到14天内"
+                /></label>
+                <label
+                  >付款方式<input id="payment" list="payments" value="款到发货"
+                /></label>
+                <label id="valid" hidden
+                  >报价有效期（天）<input
+                    type="number"
+                    min="1"
+                    max="90"
+                    id="days"
+                    value="30"
+                /></label>
+              </div>
+            </article>
+            <article class="lines">
+              <div class="bar">
+                <h2 data-icon="box">商品明细 <small id="count">0</small></h2>
+                <div>
+                  <button class="text" data-act="clear">清空</button
+                  ><button class="soft" data-act="products" data-icon="plus">
+                    添加商品
+                  </button>
+                </div>
+              </div>
+              <div class="scroll" id="items"></div>
+            </article>
+          </div>
+          <div class="stack">
+            <article class="summary">
+              <h2 data-icon="calc">金额汇总</h2>
+              <div class="between">
+                <span>商品小计</span><strong id="sub"></strong>
+              </div>
+              <div class="between">
+                <label class="check"
+                  ><input id="fee" type="checkbox" checked />技术服务费</label
+                ><strong id="service"></strong>
+              </div>
+              <div id="feeBox" class="fields">
+                <label
+                  >费率 (%)<input
+                    id="rate"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    value="10" /></label
+                ><label
+                  >最低收费 (元)<input
+                    id="minimum"
+                    type="number"
+                    min="0"
+                    step=".01"
+                    value="1500"
+                /></label>
+              </div>
+              <div class="grand">价税合计（元）<b id="total"></b></div>
+            </article>
+            <article class="export">
+              <h2 data-icon="sliders">输出设置</h2>
+              <label>单据模板<select id="template"></select></label>
+              <label class="check"
+                ><input type="checkbox" checked disabled />Excel 工作簿
+                <small>.xlsx</small></label
+              >
+              <label class="check"
+                ><input id="pdf" type="checkbox" />同时生成 PDF</label
+              >
+              <div id="options" hidden>
+                <label class="check"
+                  ><input id="stamp" type="checkbox" />加盖公司印章</label
+                >
+                <label class="check"
+                  ><input id="image" type="checkbox" />图片式 PDF</label
+                >
+              </div>
+              <button
+                class="primary large"
+                data-act="generate"
+                data-icon="download"
+                id="generate"
+              >
+                生成合同
+              </button>
+            </article>
+          </div>
+        </div>
+      </section>
+      <section id="page" hidden></section>
+    </main>
+    <datalist id="payments">
+      <option>款到发货</option>
+      <option>货到付款</option>
+      <option>预付30%，发货前付70%</option>
+      <option>预付50%，发货前付50%</option>
+      <option>月结30天</option>
+      <option>月结60天</option>
+    </datalist>
+    <datalist id="units">
+      <option>台</option>
+      <option>个</option>
+      <option>件</option>
+      <option>套</option>
+      <option>批</option>
+      <option>米</option>
+      <option>箱</option>
+      <option>千克</option>
+      <option>吨</option>
+      <option>其他</option>
+      <option>项</option>
+    </datalist>
+    <dialog id="modal"></dialog>
+    <dialog id="ask"></dialog>
+    <dialog id="busy">
+      <h2>正在处理，请稍候</h2>
+      <progress max="100"></progress>
+    </dialog>
+    <div id="toast" popover="manual"></div>
+  </body>
+</html>

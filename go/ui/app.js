@@ -1,0 +1,1103 @@
+"use strict";
+const $ = (id) => document.getElementById(id),
+  all = (q) => Array.from(document.querySelectorAll(q));
+const escapeHTML = (v) =>
+  String(v ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const h = escapeHTML;
+const paths = {
+  logo: "M5 3h11l4 4v13H5z M15 3v6h5 M9 12h5 M9 16h7",
+  doc: "M5 2h10l5 5v15H5z M14 2v6h6 M9 12h7 M9 16h5",
+  users:
+    "M15 21v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2 M12.5 7a4 4 0 1 1-8 0a4 4 0 1 1 8 0 M16 4q6 3 0 7 M18 15q4 1 4 6",
+  box: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5",
+  building:
+    "M3 21h18 M5 21V3h10v18 M15 9h5v12 M8 7h1 M11 7h1 M8 11h1 M11 11h1 M9 21v-5h2v5",
+  layout: "M3 3h18v18H3z M3 9h18 M10 9v12",
+  pdf: "M4 7h15l-4-4 M20 17H5l4 4 M20 7v5 M4 12v5",
+  plus: "M5 12h14 M12 5v14",
+  folder: "M2 5h8l2 3h10v12H2z M2 11h20",
+  help: "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0 M9 9a3 3 0 1 1 4 3q-1 0-1 2 M12 17h.1",
+  exit: "M9 4H4v16h5 M10 12h11l-4-4 M21 12l-4 4",
+  calc: "M4 2h16v20H4z M8 6h8v3H8z M8 13h.2 M12 13h.2 M16 13h.2 M8 17h.2 M12 17h.2 M16 17h.2",
+  sliders:
+    "M3 6h5m4 0h9 M3 12h11m4 0h3 M3 18h4m4 0h10 M8 4h4v4H8z M14 10h4v4h-4z M7 16h4v4H7z",
+  download: "M12 3v12l-5-5 M12 15l5-5 M3 15v6h18v-6",
+  upload: "M12 16V3l-5 5 M12 3l5 5 M3 15v6h18v-6",
+  close: "M6 6l12 12 M6 18L18 6",
+  edit: "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",
+};
+const icon = (k) =>
+  k
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' +
+      paths[k] +
+      '"/></svg>'
+    : "";
+const btn = (a, label, cls = "", ico = "", id = "") =>
+  '<button type="button" class="' +
+  cls +
+  '" data-act="' +
+  a +
+  '" data-id="' +
+  h(id) +
+  '">' +
+  icon(ico) +
+  h(label) +
+  "</button>";
+const names = {
+  Editor: "单据生成",
+  Clients: "客户管理",
+  Products: "商品管理",
+  PDF: "Excel 转 PDF",
+  Companies: "公司管理",
+  Templates: "模板管理",
+};
+const icons = {
+  Editor: "doc",
+  Clients: "users",
+  Products: "box",
+  PDF: "pdf",
+  Companies: "building",
+  Templates: "layout",
+};
+const entity = { Clients: "客户", Products: "商品", Companies: "公司" };
+const party = {
+  name: "公司名称",
+  contact: "联系人",
+  phone: "联系电话",
+  address: "地址",
+  bank_name: "开户银行",
+  bank_account: "银行账号",
+  tax_id: "税号",
+};
+const product = {
+  name: "商品名称",
+  model: "规格型号",
+  unit: "单位",
+  price: "单价 (元)",
+};
+const modal = $("modal"),
+  ask = $("ask");
+let db,
+  tab = "Editor",
+  kind = "合同",
+  tk = "合同",
+  client = "",
+  items = [],
+  timer,
+  sortBy = "",
+  direction = 1,
+  chosen = new Set(),
+  editing,
+  picking,
+  filter = "",
+  selectedTemplate = {},
+  working = false;
+const today = new Date();
+const iso = new Date(today - today.getTimezoneOffset() * 60000)
+  .toISOString()
+  .slice(0, 10);
+const number = () => "SC-" + iso.replaceAll("-", "") + "-001";
+const pick = (group, id) => db[group].find((r) => r.id === id);
+if (!$("toast").showPopover) $("toast").hidden = true;
+function toast(text, error = false) {
+  const t = $("toast");
+  t.textContent = text;
+  t.className = error ? "error" : "";
+  if (t.showPopover) {
+    if (!t.matches(":popover-open")) t.showPopover();
+  } else {
+    (modal.open ? modal : document.body).append(t);
+    t.hidden = false;
+  }
+  clearTimeout(timer);
+  timer = setTimeout(
+    () => (t.hidePopover ? t.hidePopover() : (t.hidden = true)),
+    error ? 6500 : 3400,
+  );
+}
+function dialog(title, content, wide = false) {
+  modal.className = wide ? "wide" : "";
+  modal.innerHTML =
+    '<div class="bar"><h2>' +
+    h(title) +
+    "</h2>" +
+    btn("close", "", "text", "close") +
+    "</div>" +
+    content;
+  if (!modal.open) modal.showModal();
+}
+function confirmAction(text) {
+  return new Promise((resolve) => {
+    ask.innerHTML =
+      "<h2>请确认操作</h2><p>" +
+      h(text) +
+      '</p><div class="actions">' +
+      btn("no", "取消") +
+      btn("yes", "确认", "primary") +
+      "</div>";
+    ask.returnValue = "";
+    ask.onclose = () => resolve(ask.returnValue === "yes");
+    ask.showModal();
+  });
+}
+async function api(Action, body = {}) {
+  const r = await fetch("api", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ Action, Revision: db?.Revision || 0, ...body }),
+  });
+  if (!r.ok) throw Error(await r.text());
+  const out = await r.json();
+  if (out.State) {
+    db = out.State;
+    for (const k of ["Clients", "Products", "Companies", "Templates", "Seals"])
+      db[k] ??= [];
+    refresh();
+  }
+  return out;
+}
+async function wait(fn, track = false) {
+  if (working) return;
+  working = true;
+  const el = $("busy"),
+    p = el.querySelector("progress");
+  p.removeAttribute("value");
+  el.showModal();
+  let ticker;
+  if (track)
+    ticker = setInterval(async () => {
+      try {
+        p.value = Number(await (await fetch("progress")).text());
+      } catch {}
+    }, 350);
+  try {
+    return await fn();
+  } finally {
+    working = false;
+    clearInterval(ticker);
+    el.close();
+  }
+}
+function done(r) {
+  dialog(
+    r.Message ? "处理结果" : "文件已生成",
+    "<pre>" +
+      h(r.Message || "已保存至输出文件夹，点击文件即可打开。") +
+      "</pre>" +
+      r.Files.map((f) => btn("file", f, "file", "doc", f)).join("") +
+      '<div class="actions">' +
+      btn("output", "打开输出文件夹", "", "folder") +
+      btn("close", "完成", "primary") +
+      "</div>",
+  );
+}
+function options(rows, selected, label) {
+  return (
+    (label ? '<option value="">' + h(label) + "</option>" : "") +
+    rows
+      .map(
+        (r) =>
+          '<option value="' +
+          h(r.id) +
+          '" ' +
+          (r.id === selected ? "selected" : "") +
+          ">" +
+          h(r.name) +
+          "</option>",
+      )
+      .join("")
+  );
+}
+function refresh() {
+  const legacy = document.querySelector("#tools [data-act=migrate]");
+  if (legacy && !emptyStore()) legacy.remove();
+  const sel = $("company"),
+    co = pick("Companies", sel.value);
+  sel.innerHTML = options(
+    db.Companies,
+    co?.id || db.Defaults.Companies,
+    db.Companies.length ? "" : "请先新增公司",
+  );
+  if (!pick("Clients", client)) client = "";
+  $("client").textContent = pick("Clients", client)?.name || "搜索或选择客户";
+  $("client").style.color = client ? "" : "#8290a7";
+  setKind(kind);
+}
+function setKind(k) {
+  kind = k;
+  all("[data-kind]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.kind === kind),
+  );
+  $("valid").hidden = k === "合同";
+  const list = db.Templates.filter((t) => t.Kind === k).map((t) => ({
+    name: t.Name,
+    id: t.ID,
+  }));
+  $("template").innerHTML = options(
+    list,
+    selectedTemplate[k] ?? db.Defaults[k],
+    "内置默认 · " + k,
+  );
+  $("generate").innerHTML = icon("download") + "生成" + kind;
+}
+function emptyStore() {
+  return (
+    !db.Clients.length &&
+    !db.Products.length &&
+    !db.Companies.length &&
+    !db.Templates.length
+  );
+}
+function nav(t) {
+  tab = t;
+  filter = "";
+  chosen.clear();
+  sortBy = "";
+  direction = 1;
+  all("[data-act=nav]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.id === t),
+  );
+  $("title").textContent = names[t];
+  $("page").hidden = t === "Editor";
+  $("editor").hidden = t !== "Editor";
+  $("tools").innerHTML =
+    (emptyStore() ? btn("migrate", "导入旧版资料", "soft", "upload") : "") +
+    btn("data", "数据目录", "", "folder") +
+    (t === "Editor"
+      ? btn("reset", "新建单据", "primary", "plus")
+      : entity[t]
+        ? btn("add", "新增" + entity[t], "primary", "plus")
+        : t === "Templates"
+          ? btn("addTemplate", "导入模板", "primary", "upload")
+          : "");
+  if (entity[t]) library();
+  if (t === "Templates") templates();
+  if (t === "PDF") pdfPage();
+  window.scrollTo(0, 0);
+}
+function recent(p) {
+  const who = pick("Clients", client);
+  return (
+    who &&
+    db.Prices[
+      [who.name, p.name, p.model].map((s) => (s || "").trim()).join("||")
+    ]?.price
+  );
+}
+function chooseClient(id) {
+  client = id;
+  for (const r of items) {
+    r.price = recent(r) ?? pick("Products", r.id)?.price ?? r.price;
+  }
+  refresh();
+  lines();
+}
+function cents(v) {
+  if (!/^\d{1,11}(\.\d{1,2})?$/.test(v)) return 0n;
+  const [a, b = ""] = v.split(".");
+  return BigInt(a + b.padEnd(2, "0"));
+}
+function cash(n) {
+  return (
+    "¥ " +
+    (n / 100n).toLocaleString("en-US") +
+    "." +
+    String(n % 100n).padStart(2, "0")
+  );
+}
+function amount(r) {
+  return cents(r.price) * (/^\d{1,7}$/.test(r.qty) ? BigInt(r.qty) : 0n);
+}
+function totals() {
+  let subtotal = 0n;
+  items.forEach((r, i) => {
+    const v = amount(r);
+    subtotal += v;
+    $("amt" + i).textContent = cash(v);
+  });
+  const fee = (subtotal * cents($("rate").value) + 5000n) / 10000n,
+    min = cents($("minimum").value);
+  const service =
+    items.length && $("fee").checked ? (fee < min ? min : fee) : 0n;
+  $("feeBox").hidden = !$("fee").checked;
+  $("sub").textContent = cash(subtotal);
+  $("service").textContent = cash(service);
+  $("total").textContent = cash(subtotal + service);
+}
+function lines() {
+  $("count").textContent = items.length;
+  $("items").innerHTML =
+    "<table><thead><tr><th>名称 / 规格</th><th>单位</th><th>单价 (元)</th><th>数量</th><th>金额 (元)</th><th>操作</th></tr></thead><tbody>" +
+    items
+      .map(
+        (r, i) =>
+          '<tr data-line="' +
+          i +
+          '"><td>' +
+          h(r.name) +
+          "<small>" +
+          h(r.model) +
+          "</small></td><td>" +
+          h(r.unit) +
+          "</td>" +
+          ["price", "qty"]
+            .map(
+              (k) =>
+                '<td><input aria-label="' +
+                (k === "qty" ? "数量" : "单价") +
+                '" inputmode="decimal" data-field="' +
+                k +
+                '" value="' +
+                h(r[k]) +
+                '"></td>',
+            )
+            .join("") +
+          '<td id="amt' +
+          i +
+          '"></td><td>' +
+          btn("editLine", "编辑", "text", "", i) +
+          btn("removeLine", "移除", "danger", "", i) +
+          "</td></tr>",
+      )
+      .join("") +
+    "</tbody></table>" +
+    (!items.length
+      ? '<div class="empty">' +
+        icon("box") +
+        "还没有商品，添加后将自动计算金额<br>" +
+        btn("products", "从商品库选择", "text") +
+        "</div>"
+      : "");
+  totals();
+}
+function dataDoc() {
+  const PDF = $("pdf").checked;
+  return {
+    Kind: kind,
+    Number: $("number").value,
+    Date: $("signed").value,
+    Delivery: $("delivery").value,
+    Payment: $("payment").value,
+    Template: $("template").value,
+    Days: +$("days").value,
+    Client: client,
+    Company: $("company").value,
+    Fee: $("fee").checked,
+    Rate: $("rate").value,
+    Minimum: $("minimum").value,
+    PDF,
+    Stamp: PDF && $("stamp").checked,
+    Image: PDF && $("image").checked,
+    Items: items,
+  };
+}
+async function generate() {
+  if (!client || !$("company").value || !items.length)
+    throw Error("请先选择客户、公司，并添加商品");
+  const r = await wait(() => api("generate", { Doc: dataDoc() }), true);
+  done(r);
+  if (!r.Message)
+    $("number").value = $("number").value.replace(
+      /-(\d+)$/,
+      (_, n) => "-" + String(Number(n) + 1).padStart(n.length, "0"),
+    );
+}
+function reset() {
+  client = "";
+  items = [];
+  $("number").value = number();
+  $("signed").value = iso;
+  $("delivery").value = "款到14天内";
+  $("payment").value = "款到发货";
+  $("days").value = 30;
+  $("rate").value = 10;
+  $("minimum").value = 1500;
+  $("fee").checked = true;
+  $("company").value = db.Defaults.Companies || "";
+  nav("Editor");
+  refresh();
+  lines();
+}
+const matches = (r, q) =>
+  q
+    .toLowerCase()
+    .trim()
+    .split(/\s+/)
+    .every((k) => r.search.includes(k));
+function picker(g) {
+  picking = g;
+  dialog(
+    g === "Clients" ? "选择客户" : "添加商品",
+    '<div class="row"><input id="query" placeholder="输入名称、拼音或首字母">' +
+      btn("quickAdd", "新增" + entity[g], "soft", "plus") +
+      '</div><div class="scroll" id="choices"></div><div class="actions">' +
+      btn("close", "完成", "primary") +
+      "</div>",
+    true,
+  );
+  $("query").oninput = choices;
+  choices();
+  $("query").focus();
+}
+function choices() {
+  const isProduct = picking === "Products";
+  const rows = db[picking].filter((r) => matches(r, $("query").value));
+  $("choices").innerHTML = rows.length
+    ? "<table><thead><tr><th>名称</th><th>" +
+      (isProduct ? "规格型号" : "联系人") +
+      "</th><th>" +
+      (isProduct ? "单价" : "电话") +
+      "</th><th></th></tr></thead><tbody>" +
+      rows
+        .map(
+          (r) =>
+            "<tr><td>" +
+            h(r.name) +
+            "</td><td>" +
+            h(isProduct ? r.model : r.contact) +
+            "</td><td>" +
+            h(isProduct ? cash(cents(recent(r) ?? r.price)) : r.phone) +
+            (isProduct && recent(r) ? " <small>客户最近单价</small>" : "") +
+            "</td><td>" +
+            btn("select", isProduct ? "添加" : "选择", "soft", "", r.id) +
+            "</td></tr>",
+        )
+        .join("") +
+      "</tbody></table>"
+    : '<div class="empty">没有匹配的资料，可直接新增或从管理页导入 Excel。</div>';
+}
+function select(id) {
+  if (picking === "Clients") {
+    chooseClient(id);
+    modal.close();
+    return;
+  }
+  const r = pick("Products", id);
+  items.push({
+    id,
+    name: r.name,
+    model: r.model,
+    unit: r.unit,
+    price: recent(r) ?? r.price,
+    qty: "1",
+    remark: "",
+  });
+  lines();
+  toast("已添加 " + r.name + "，共 " + items.length + " 行");
+}
+function library() {
+  $("page").innerHTML =
+    '<article><div class="bar"><h2>' +
+    icon(icons[tab]) +
+    entity[tab] +
+    '列表 <small id="stats"></small></h2><div>' +
+    btn("reload", "刷新列表") +
+    btn("import", "导入 Excel", "", "upload") +
+    btn("export", "导出 Excel", "", "download") +
+    '</div></div><div class="row"><input id="search" placeholder="搜索名称、拼音、首字母或其他信息" value="' +
+    h(filter) +
+    '">' +
+    btn("batch", "批量删除", "danger") +
+    '</div><div class="scroll" id="rows"></div></article>';
+  $("search").oninput = () => {
+    filter = $("search").value;
+    chosen.clear();
+    table();
+  };
+  table();
+}
+function viewRows() {
+  const rows = db[tab].filter((r) => matches(r, filter));
+  if (sortBy)
+    rows.sort(
+      (a, b) =>
+        direction *
+        (sortBy === "price"
+          ? +a.price - Number(b.price)
+          : String(a[sortBy] || "").localeCompare(b[sortBy] || "", "zh-CN")),
+    );
+  return rows;
+}
+function table() {
+  const rows = viewRows(),
+    cols = tab === "Products" ? product : party;
+  $("stats").textContent = rows.length + " / " + db[tab].length + " 条";
+  document.querySelector("[data-act=batch]").disabled = !chosen.size;
+  document.querySelector("[data-act=batch]").textContent =
+    "批量删除" + (chosen.size ? " (" + chosen.size + ")" : "");
+  $("rows").innerHTML =
+    '<table><thead><tr><th><input type="checkbox" title="全选" id="all" ' +
+    (rows.length && rows.every((r) => chosen.has(r.id)) ? "checked" : "") +
+    "></th>" +
+    Object.entries(cols)
+      .map(
+        ([k, v]) =>
+          "<th>" +
+          btn(
+            "sort",
+            v + (sortBy === k ? (direction > 0 ? " ↑" : " ↓") : ""),
+            "text",
+            "",
+            k,
+          ) +
+          "</th>",
+      )
+      .join("") +
+    "<th>操作</th></tr></thead><tbody>" +
+    rows
+      .map((r) => {
+        const company = tab === "Companies",
+          def = company && db.Defaults.Companies === r.id;
+        return (
+          '<tr data-record="' +
+          h(r.id) +
+          '"><td><input type="checkbox" data-check="' +
+          h(r.id) +
+          '" ' +
+          (chosen.has(r.id) ? "checked" : "") +
+          "></td>" +
+          Object.keys(cols)
+            .map(
+              (k) =>
+                "<td>" +
+                h(r[k]) +
+                (k === "name" && def ? ' <span class="tag">默认</span>' : "") +
+                (k === "name" && company && r.seal_image
+                  ? " <small>已配置印章</small>"
+                  : "") +
+                "</td>",
+            )
+            .join("") +
+          "<td>" +
+          btn("edit", "编辑", "text", "", r.id) +
+          (company && !def
+            ? btn("default", "设为默认", "text", "", r.id)
+            : "") +
+          btn("delete", "删除", "danger", "", r.id) +
+          "</td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table>" +
+    (!rows.length
+      ? '<div class="empty">' +
+        icon(icons[tab]) +
+        "暂无匹配的" +
+        entity[tab] +
+        "<br>" +
+        btn("add", "新增" + entity[tab], "text", "plus") +
+        "</div>"
+      : "");
+}
+function edit(g, id = "", back = "") {
+  const line = g === "Line",
+    isParty = g !== "Products" && !line;
+  const row = line ? items[id] : pick(g, id) || {};
+  const cols = line
+    ? { ...product, qty: "数量", remark: "备注" }
+    : isParty
+      ? party
+      : product;
+  editing = { g, id, back, cols };
+  const fields = Object.entries(cols)
+    .map(([k, v]) => {
+      const required =
+        ["name", "price", "qty"].includes(k) ||
+        (g === "Products" && ["unit", "model"].includes(k)) ||
+        (g === "Clients" && k === "tax_id");
+      return (
+        "<label>" +
+        v +
+        (required ? " *" : "") +
+        '<input id="f_' +
+        k +
+        '" ' +
+        (required ? "required" : "") +
+        (k === "unit" ? ' list="units"' : "") +
+        ' value="' +
+        h(row[k] ?? (k === "unit" ? "个" : "")) +
+        '"></label>'
+      );
+    })
+    .join("");
+  const parseBox =
+    '<textarea id="raw" placeholder="粘贴开票或公司信息，每行一项，例如 公司名称：示例公司"></textarea><div class="row">' +
+    btn("parse", "识别并填入", "soft") +
+    "</div>";
+  const sealBox =
+    '<div class="row"><label>公司印章<select id="sealSelect">' +
+    options(
+      db.Seals.map((s, i) => ({
+        id: s,
+        name: "印章 " + (i + 1) + " · " + s.slice(5, 13),
+      })),
+      row.seal_image,
+      "无印章",
+    ) +
+    "</select></label>" +
+    btn("uploadSeal", "上传印章", "", "upload") +
+    '<img id="preview" hidden alt="印章预览"></div>';
+  dialog(
+    line ? "编辑明细" : (id ? "编辑" : "新增") + entity[g],
+    '<form id="record">' +
+      (isParty ? parseBox : "") +
+      '<div class="fields">' +
+      fields +
+      "</div>" +
+      (g === "Companies" ? sealBox : "") +
+      '<div class="actions">' +
+      (g === "Companies" ? btn("clearForm", "清空表单", "text") : "") +
+      btn("close", "取消") +
+      '<button class="primary">保存</button></div></form>',
+  );
+  if (g === "Companies") {
+    $("sealSelect").onchange = preview;
+    preview();
+  }
+  $("record").onsubmit = (e) => {
+    e.preventDefault();
+    saveRecord().catch(fail);
+  };
+}
+function preview() {
+  const value = $("sealSelect").value;
+  $("preview").hidden = !value;
+  if (value) $("preview").src = "seal?id=" + encodeURIComponent(value);
+}
+async function saveRecord() {
+  const { g, id, back, cols } = editing;
+  const row = Object.fromEntries(
+    Object.keys(cols).map((k) => [k, $("f_" + k).value.trim()]),
+  );
+  if (g === "Line") {
+    if (
+      !/^\d+(\.\d{1,2})?$/.test(row.price) ||
+      !/^\d+$/.test(row.qty) ||
+      !+row.qty
+    )
+      throw Error("单价或数量无效");
+    Object.assign(items[id], row);
+    lines();
+    modal.close();
+    return;
+  }
+  if (g === "Companies") row.seal_image = $("sealSelect").value;
+  await api("put", { Group: g, Row: row, ID: id });
+  const added = db[g].at(-1);
+  modal.close();
+  if (back === "pick") {
+    picker(g);
+    select(added.id);
+  } else if (back === "editor") {
+    if (g === "Clients") chooseClient(added.id);
+    else $("company").value = added.id;
+  } else library();
+  toast("已保存");
+}
+function upload(accept, fn) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = accept;
+  input.onchange = () => {
+    if (input.files[0]) fn(input.files[0]).catch(fail);
+  };
+  input.click();
+}
+async function encode(file) {
+  if (file.size > 45 * 1024 * 1024) throw Error("请选择小于 45 MB 的文件");
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result.split(",")[1]);
+    r.onerror = () => reject(Error("文件读取失败"));
+    r.readAsDataURL(file);
+  });
+}
+function templates() {
+  const list = [
+    { ID: "", Name: "内置默认" },
+    ...db.Templates.filter((t) => t.Kind === tk),
+  ];
+  $("page").innerHTML =
+    '<article><div class="bar"><div class="segment">' +
+    ["合同", "报价单"]
+      .map((k) => btn("tk", k, k === tk ? "active" : "", "", k))
+      .join("") +
+    "</div><div>" +
+    btn("folder", "模板文件夹", "", "folder") +
+    btn("reference", "导出参考模板", "", "download") +
+    '</div></div><div class="scroll"><table><thead><tr><th>模板名称</th><th>文件</th><th>操作</th></tr></thead><tbody>' +
+    list
+      .map((t) => {
+        const def = t.ID === (db.Defaults[tk] || "");
+        return (
+          "<tr><td>" +
+          h(t.Name) +
+          (def ? ' <span class="tag">默认</span>' : "") +
+          "</td><td>" +
+          (t.ID ? h(t.ID) + ".xlsx" : "内置") +
+          "</td><td>" +
+          (!def ? btn("default", "设为默认", "text", "", t.ID) : "") +
+          (t.ID ? btn("deleteTemplate", "删除", "danger", "", t.ID) : "—") +
+          "</td></tr>"
+        );
+      })
+      .join("") +
+    "</tbody></table></div><pre>先导出参考模板，修改字体、版式和条款后再导入。\n使用 {{甲方名称}}、{{乙方名称}}、{{签订日期}} 等占位符。商品行支持 {{商品名称}}、{{规格型号}}、{{数量}}、{{单价}}、{{金额}}。\n只有占位符和识别出的商品行会更新。请核对自定义模板中的固定文字、金额公式与签章区域。</pre></article>";
+}
+function pdfPage() {
+  $("page").innerHTML =
+    "<article><h2>" +
+    icon("pdf") +
+    'Excel 转 PDF</h2><div class="row"><label class="check"><input type="checkbox" id="raster">图片式 PDF</label><label class="check"><input type="checkbox" id="mark">加盖印章</label><label><select id="signer">' +
+    options(db.Companies, db.Defaults.Companies, "") +
+    '</select></label></div><div class="drop" id="drop">' +
+    icon("upload") +
+    '<b>拖放 Excel 文件到这里</b><p>自动转换为 A4 PDF，或从电脑选择文件</p><input type="file" id="excel" accept=".xlsx"></div><div id="converted"></div><p class="muted">仅支持 .xlsx 文件。转换在本机完成，需要 LibreOffice 或 Windows 版 Microsoft Excel。</p></article>';
+  const drop = $("drop");
+  drop.ondragover = (e) => {
+    e.preventDefault();
+    drop.classList.add("over");
+  };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => {
+    e.preventDefault();
+    drop.classList.remove("over");
+    convert(e.dataTransfer.files[0]).catch(fail);
+  };
+  $("excel").onchange = (e) => convert(e.target.files[0]).catch(fail);
+}
+async function convert(f) {
+  if (!f || !f.name.toLowerCase().endsWith(".xlsx"))
+    throw Error("请选择 .xlsx 文件");
+  const Doc = {
+    Stamp: $("mark").checked,
+    Image: $("raster").checked,
+    Company: $("signer").value,
+  };
+  const r = await wait(
+    async () => api("pdf", { Doc, Data: await encode(f), Name: f.name }),
+    true,
+  );
+  $("converted").innerHTML =
+    '<div class="bar"><div>转换完成 ' +
+    h(r.Files[0]) +
+    "</div><div>" +
+    btn("file", "打开 PDF", "primary", "", r.Files[0]) +
+    btn("again", "重新选择") +
+    "</div></div>";
+  toast("PDF 已保存");
+}
+async function action(a, id) {
+  switch (a) {
+    case "nav":
+      nav(id);
+      break;
+    case "yes":
+    case "no":
+      ask.close(a);
+      break;
+    case "close":
+      modal.close();
+      break;
+    case "pick":
+      picker("Clients");
+      break;
+    case "products":
+      picker("Products");
+      break;
+    case "newClient":
+      edit("Clients", "", "editor");
+      break;
+    case "newCompany":
+      edit("Companies", "", "editor");
+      break;
+    case "select":
+      select(id);
+      break;
+    case "quickAdd":
+      edit(picking, "", "pick");
+      break;
+    case "add":
+      edit(tab);
+      break;
+    case "edit":
+      edit(tab, id);
+      break;
+    case "editLine":
+      edit("Line", id);
+      break;
+    case "removeLine":
+      items.splice(+id, 1);
+      lines();
+      break;
+    case "clear":
+      if (items.length && (await confirmAction("清空单据中的所有商品？"))) {
+        items = [];
+        lines();
+      }
+      break;
+    case "reset":
+      if (
+        (!items.length && !client) ||
+        (await confirmAction("清空当前单据并新建？"))
+      )
+        reset();
+      break;
+    case "generate":
+      await generate();
+      break;
+    case "reload":
+      await api("state");
+      chosen.clear();
+      library();
+      break;
+    case "clearForm":
+      for (const input of all("#record input,#record textarea,#record select"))
+        input.value = "";
+      if ($("sealSelect")) preview();
+      break;
+    case "sort":
+      direction = sortBy === id ? -direction : 1;
+      sortBy = id;
+      table();
+      break;
+    case "batch":
+    case "delete": {
+      const ids = a === "batch" ? [...chosen] : [id];
+      if (
+        await confirmAction(
+          "删除选中的 " + ids.length + " 条" + entity[tab] + "资料？",
+        )
+      ) {
+        await api("remove", { Group: tab, IDs: ids });
+        chosen.clear();
+        library();
+      }
+      break;
+    }
+    case "parse": {
+      const r = await api("parse", { Text: $("raw").value });
+      for (const [k, v] of Object.entries(r.Parsed))
+        if (v && $("f_" + k)) $("f_" + k).value = v;
+      toast(
+        "已识别 " +
+          Object.values(r.Parsed).filter(Boolean).length +
+          " 个字段，请核对",
+      );
+      break;
+    }
+    case "uploadSeal":
+      upload("image/png,image/jpeg", async (file) => {
+        await api("seal", { Data: await encode(file) });
+        $("sealSelect").add(
+          new Option(
+            "新印章 · " + db.Seals.at(-1).slice(5, 13),
+            db.Seals.at(-1),
+            true,
+            true,
+          ),
+        );
+        preview();
+      });
+      break;
+    case "default":
+      await api("default", {
+        Kind: tab === "Templates" ? tk : "Companies",
+        ID: id,
+      });
+      if (tab === "Templates") {
+        delete selectedTemplate[tk];
+        templates();
+        refresh();
+      } else {
+        $("company").value = id;
+        library();
+      }
+      break;
+    case "import":
+      upload(".xlsx", async (file) => {
+        const result = await wait(async () =>
+          api("import", { Group: tab, Data: await encode(file) }),
+        );
+        library();
+        dialog(
+          "导入结果",
+          "<pre>" +
+            h(result.Message) +
+            "</pre>" +
+            btn("close", "完成", "primary"),
+        );
+      });
+      break;
+    case "export":
+      done(await api("export", { Group: tab }));
+      break;
+    case "tk":
+      tk = id;
+      templates();
+      break;
+    case "addTemplate":
+      dialog(
+        "导入" + tk + "模板",
+        '<label>模板文件<input type="file" accept=".xlsx" id="templateFile"></label><br><label>显示名称<input id="templateName"></label><br><label class="check"><input type="checkbox" id="defaultTemplate">导入后设为默认模板</label><div class="actions">' +
+          btn("close", "取消") +
+          btn("saveTemplate", "确认导入", "primary") +
+          "</div>",
+      );
+      $("templateFile").onchange = (e) => {
+        $("templateName").value =
+          e.target.files[0]?.name.replace(/\.xlsx$/i, "") || "";
+      };
+      break;
+    case "saveTemplate": {
+      const f = $("templateFile").files[0];
+      if (!f) throw Error("请选择模板文件");
+      await api("template", {
+        Kind: tk,
+        Name: $("templateName").value,
+        Data: await encode(f),
+        Default: $("defaultTemplate").checked,
+      });
+      if ($("defaultTemplate").checked) {
+        delete selectedTemplate[tk];
+        refresh();
+      }
+      modal.close();
+      templates();
+      break;
+    }
+    case "deleteTemplate":
+      if (await confirmAction("删除此模板文件？已生成的单据不受影响。")) {
+        await api("removeTemplate", { ID: id });
+        delete selectedTemplate[tk];
+        templates();
+        refresh();
+      }
+      break;
+    case "reference":
+      done(await api("reference"));
+      break;
+    case "again":
+      pdfPage();
+      break;
+    case "file":
+    case "output":
+    case "folder":
+    case "data":
+      await api("open", {
+        Group: a === "data" ? "" : a === "folder" ? "templates" : "output",
+        Name: id,
+      });
+      break;
+    case "quit":
+      if (await confirmAction("退出工作台？未生成的单据将丢失。"))
+        await api("quit").catch(() => {});
+      break;
+    case "help":
+      dialog(
+        "帮助与关于",
+        "<h2>contractG · Go 桌面版</h2><pre>1. 在公司管理中新增签约公司，按需上传 PNG 或 JPEG 印章。\n2. 新增或导入客户、商品。选择客户后会优先使用该客户最近一次成交单价。\n3. 在单据生成页选合同或报价单。双击商品行可修改详情。单据编号附加三位随机数。\n4. 选择模板、服务费和 PDF 选项，生成后可直接打开。盖章为印章图片叠加。\n\n快捷键  ⌘ / Ctrl + N 新建，⌘ / Ctrl + Q 退出。\n数据目录包含本地资料、模板、印章和输出文件，请妥善备份。</pre>" +
+          btn("migrate", "导入原 Python 项目资料", "soft", "folder"),
+      );
+      break;
+    case "migrate":
+      if (
+        await confirmAction(
+          "将原项目的客户、商品、公司、关联印章、模板和历史价格复制到空资料库？",
+        )
+      ) {
+        const result = await wait(() => api("migrate"));
+        nav("Editor");
+        dialog(
+          "资料迁移",
+          "<pre>" +
+            h(result.Message) +
+            "</pre>" +
+            btn("close", "完成", "primary"),
+        );
+      }
+      break;
+  }
+}
+function fail(e) {
+  console.error(e);
+  toast(e.message || String(e), true);
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.kind) setKind(b.dataset.kind);
+  if (b.dataset.act) action(b.dataset.act, b.dataset.id || "").catch(fail);
+});
+document.addEventListener("dblclick", (e) => {
+  if (e.target.closest("button,input")) return;
+  const r = e.target.closest("tr");
+  if (!r) return;
+  if (r.dataset.line) edit("Line", r.dataset.line);
+  if (r.dataset.record) edit(tab, r.dataset.record);
+});
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset.field;
+  if (k) {
+    items[e.target.closest("tr").dataset.line][k] = e.target.value;
+    totals();
+  }
+  if (["rate", "minimum", "fee"].includes(e.target.id)) totals();
+});
+document.addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.id === "all") {
+    chosen = new Set(t.checked ? viewRows().map((r) => r.id) : []);
+    table();
+  }
+  if (t.dataset.check) {
+    if (t.checked) chosen.add(t.dataset.check);
+    else chosen.delete(t.dataset.check);
+    table();
+  }
+  if (t.id === "pdf") $("options").hidden = !t.checked;
+  if (t.id === "template") selectedTemplate[kind] = t.value;
+});
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || modal.open || ask.open || working) return;
+  if (["n", "q"].includes(e.key)) {
+    e.preventDefault();
+    action(e.key === "n" ? "reset" : "quit").catch(fail);
+  }
+});
+for (const event of ["drop", "dragover"])
+  window.addEventListener(event, (e) => e.preventDefault());
+$("busy").oncancel = (e) => e.preventDefault();
+async function init() {
+  all("[data-icon]").forEach((el) =>
+    el.insertAdjacentHTML("afterbegin", icon(el.dataset.icon)),
+  );
+  Object.keys(names).forEach((k, i) =>
+    $(i < 4 ? "nav" : "config").insertAdjacentHTML(
+      "beforeend",
+      btn("nav", names[k], "", icons[k], k),
+    ),
+  );
+  $("date").textContent = today.toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+  });
+  await api("state");
+  kind = db.Defaults.kind || "合同";
+  for (const k of ["pdf", "stamp", "image"])
+    $(k).checked = db.Defaults[k] === "true";
+  $("options").hidden = !$("pdf").checked;
+  for (const k of ["合同", "报价单"])
+    if ("last" + k in db.Defaults)
+      selectedTemplate[k] = db.Defaults["last" + k];
+  reset();
+}
+init().catch(fail);
