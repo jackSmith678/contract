@@ -221,12 +221,21 @@ const { chromium } = require("playwright"),
       await act("batch");
       await act("yes");
       await p.waitForSelector("#rows .empty");
-      const chooser = p.waitForEvent("filechooser");
-      await act("import");
-      await (
-        await chooser
-      ).setFiles(path.join(base, "output", "商品目录.xlsx"));
+      const openImport = async () => {
+        const chooser = p.waitForEvent("filechooser");
+        await act("import");
+        const picker = await chooser;
+        // WebKit needs a live input while the native picker is open.
+        assert(await picker.element().evaluate((input) => input.isConnected));
+        return picker;
+      };
+      const canceled = await openImport();
+      await canceled.element().dispatchEvent("cancel");
+      assert.equal(await p.locator('input[type="file"]').count(), 0);
+      const picker = await openImport();
+      await picker.setFiles(path.join(base, "output", "商品目录.xlsx"));
       await p.waitForSelector("#modal pre");
+      assert.equal(await p.locator('input[type="file"]').count(), 0);
       await p.click("#modal [data-act=close]");
       assert.equal(await p.locator("#rows tbody tr").count(), 1);
       assert((await p.innerText("#rows")).includes("3.25"));

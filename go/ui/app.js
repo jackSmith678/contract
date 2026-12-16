@@ -868,9 +868,15 @@ function upload(accept, fn) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = accept;
+  input.hidden = true;
+  input.oncancel = () => input.remove();
   input.onchange = () => {
-    if (input.files[0]) fn(input.files[0]).catch(fail);
+    const file = input.files[0];
+    input.remove();
+    if (file) fn(file).catch(fail);
   };
+  // Keep the input in the active document until WebKit returns the selection.
+  (modal.open ? modal : document.body).append(input);
   input.click();
 }
 async function encode(file) {

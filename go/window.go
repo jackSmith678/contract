@@ -2,14 +2,18 @@
 
 package main
 
-import wv "github.com/webview/webview_go"
+import (
+	"unsafe"
 
-var desktopMenu = func() {}
+	wv "github.com/webview/webview_go"
+)
+
+var setupDesktop = func(unsafe.Pointer) {}
 
 func window(link string, a *App) {
 	w := wv.New(false)
 	defer w.Destroy()
-	desktopMenu()
+	setupDesktop(w.Window())
 	w.SetTitle("contractG  ·  合同工作台")
 	w.SetSize(1000, 680, wv.HintMin)
 	w.SetSize(1360, 860, wv.HintNone)
