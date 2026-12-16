@@ -155,7 +155,7 @@ func (s *Store) addTemplate(base, kind, name string, data []byte, def bool) erro
 		if _, e = renderWordXML(src, nil, nil); e != nil {
 			return e
 		}
-	} else if e := validateQuote(data); e != nil {
+	} else if e := validateExcelTemplate(kind, data); e != nil {
 		return e
 	}
 	if e := os.WriteFile(filepath.Join(base, "templates", t.ID+t.Ext), data, 0600); e != nil {
@@ -169,19 +169,26 @@ func (s *Store) addTemplate(base, kind, name string, data []byte, def bool) erro
 	return nil
 }
 
-func validateQuote(data []byte) error {
+func validateExcelTemplate(kind string, data []byte) error {
 	f, e := x.OpenReader(bytes.NewReader(data))
 	if e != nil {
 		return e
 	}
 	defer f.Close()
+	if kind == "开单" && len(f.GetSheetList()) != 1 {
+		return errors.New("开单模板请仅保留一张供货协议工作表")
+	}
 	found := false
 	for _, sh := range f.GetSheetList() {
 		rows, e := f.GetRows(sh)
 		if e != nil {
 			return e
 		}
-		if i, _ := detail(rows); i != 0 {
+		i, _ := detail(rows)
+		if kind == "开单" {
+			return validateSaleLayout(rows, i)
+		}
+		if i != 0 {
 			found = true
 		}
 	}

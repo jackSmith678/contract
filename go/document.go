@@ -18,7 +18,7 @@ import (
 	x "github.com/xuri/excelize/v2"
 )
 
-//go:embed forms/合同模板参考.docx forms/报价单模板参考.xlsx
+//go:embed forms/合同模板参考.docx forms/报价单模板参考.xlsx forms/开单模板参考.xlsx
 var forms embed.FS
 var itemLabels = [][]string{
 	{"序号", "编号", "NO", "NO.", "INDEX"}, {"品名", "商品名称", "产品名称", "名称", "NAME"},
@@ -29,7 +29,7 @@ var itemLabels = [][]string{
 var itemFields = []string{"index", "name", "model", "material", "pieces", "qty", "price", "amount", "remark", "unit"}
 var tokenRE = regexp.MustCompile(`\{\{\s*([^{}]+?)\s*\}\}`)
 
-func kindOK(k string) bool     { return k == "合同" || k == "报价单" }
+func kindOK(k string) bool     { return k == "合同" || k == "报价单" || k == "开单" }
 func axis(col, row int) string { a, _ := x.CoordinatesToCellName(col, row); return a }
 
 func (d Doc) setPrepayment(ctx Row, total decimal.Decimal) error {
@@ -67,7 +67,7 @@ func (s *Store) context(d Doc) (Row, error) {
 	}
 	date, e := time.Parse("2006-01-02", d.Date)
 	if e != nil {
-		return nil, errors.New("签订日期无效")
+		return nil, errors.New("单据日期无效")
 	}
 	if d.Kind == "报价单" && (d.Days < 1 || d.Days > 90) {
 		return nil, errors.New("报价有效期应在 1 到 90 天之间")
@@ -102,9 +102,12 @@ func (s *Store) context(d Doc) (Row, error) {
 		"付款方式": d.Payment, "报价有效期": strconv.Itoa(d.Days), "合同总金额": subtotal.StringFixed(2), "技术服务费": fee.StringFixed(2),
 		"数量合计": quantity.String(), "合计": total.StringFixed(2), "总计": total.StringFixed(2), "合计金额": total.StringFixed(2)}
 	ctx["金额大写"] = upperRMB(ctx["合计金额"])
-	if d.Kind == "合同" {
-		// The supply contract names the vendor as A. Quotations retain their existing mapping.
+	// Both supply agreements name the vendor as A. Quotations use the opposite mapping.
+	if d.Kind != "报价单" {
 		a, b = b, a
+	}
+	switch d.Kind {
+	case "合同":
 		if d.Freight != "甲方" && d.Freight != "乙方" {
 			return nil, errors.New("请选择运费承担方")
 		}
@@ -118,7 +121,7 @@ func (s *Store) context(d Doc) (Row, error) {
 				return nil, fmt.Errorf("请填写%s", k)
 			}
 		}
-	} else {
+	case "报价单":
 		n, e := rand.Int(rand.Reader, big.NewInt(900))
 		if e != nil {
 			return nil, e
@@ -134,7 +137,7 @@ func (s *Store) context(d Doc) (Row, error) {
 		}
 		for i, f := range parties {
 			v := row[f]
-			if value, ok := overrides[f]; d.Kind == "合同" && ok && f != "name" {
+			if value, ok := overrides[f]; d.Kind != "报价单" && ok && f != "name" {
 				v = strings.TrimSpace(value)
 			}
 			ctx[prefix+strings.TrimPrefix(partyHeaders[i], "公司")] = v
@@ -143,11 +146,14 @@ func (s *Store) context(d Doc) (Row, error) {
 		ctx[prefix+"代理人"] = ctx[prefix+"联系人"]
 		ctx[prefix+"账号"] = ctx[prefix+"银行账号"]
 	}
+	if d.Kind == "开单" {
+		d.saleContext(ctx, a)
+	}
 	return ctx, nil
 }
 
-func quoteReference() (*x.File, error) {
-	data, e := forms.ReadFile("forms/报价单模板参考.xlsx")
+func excelReference(kind string) (*x.File, error) {
+	data, e := forms.ReadFile("forms/" + kind + "模板参考.xlsx")
 	if e != nil {
 		return nil, e
 	}
@@ -156,12 +162,23 @@ func quoteReference() (*x.File, error) {
 		return nil, e
 	}
 	sh := f.GetSheetName(0)
-	fit, a4, width, height := true, 9, 1, 0
-	if e = f.SetSheetProps(sh, &x.SheetPropsOptions{FitToPage: &fit}); e == nil {
-		e = f.SetPageLayout(sh, &x.PageLayoutOptions{Size: &a4, FitToWidth: &width, FitToHeight: &height})
+	title := "!$14:$14"
+	layout := &x.PageLayoutOptions{Size: new(9), FitToWidth: new(1), FitToHeight: new(0)}
+	if kind == "开单" {
+		title = "!$6:$6"
+		layout.Orientation = new("portrait")
+		e = f.SetPageMargins(sh, &x.PageLayoutMarginsOptions{
+			Left: new(0.75), Right: new(0.75), Top: new(1.0), Bottom: new(1.0), Header: new(0.5), Footer: new(0.5),
+		})
 	}
 	if e == nil {
-		e = f.SetDefinedName(&x.DefinedName{Name: "_xlnm.Print_Titles", RefersTo: sh + "!$14:$14", Scope: sh})
+		e = f.SetSheetProps(sh, &x.SheetPropsOptions{FitToPage: new(true)})
+	}
+	if e == nil {
+		e = f.SetPageLayout(sh, layout)
+	}
+	if e == nil {
+		e = f.SetDefinedName(&x.DefinedName{Name: "_xlnm.Print_Titles", RefersTo: sh + title, Scope: sh})
 	}
 	if e != nil {
 		f.Close()
@@ -217,7 +234,7 @@ func itemKey(v string) string {
 }
 func itemText(item Row, key string) string {
 	value := item[key]
-	if key == "pieces" && value != "" {
+	if key == "pieces" && value != "" && value[len(value)-1] >= '0' && value[len(value)-1] <= '9' {
 		return value + "支"
 	}
 	return value
@@ -296,6 +313,11 @@ func fill(f *x.File, d Doc, ctx Row, builtin bool) error {
 			return e
 		}
 		start, cols := detail(rows)
+		if d.Kind == "开单" {
+			if e = validateSaleLayout(rows, start); e != nil {
+				return e
+			}
+		}
 		extra := 0
 		if start > 0 {
 			expanded = true
@@ -336,8 +358,12 @@ func fill(f *x.File, d Doc, ctx Row, builtin bool) error {
 				}
 			}
 		}
-		if builtin && start > 0 {
-			// Install formulas last so their caches contain the numeric values.
+		// Install formulas last so their caches contain the numeric values.
+		if d.Kind == "开单" {
+			if e = finishSale(f, sh, d.Items, start); e != nil {
+				return e
+			}
+		} else if builtin && start > 0 {
 			amountCol := indexOf(rows[start-1], "{{金额}}") + 1
 			if amountCol != 7 && amountCol != 8 {
 				return errors.New("报价单模板中的金额列位置不正确")
@@ -364,28 +390,36 @@ func longQuoteItem(item Row) bool {
 	return false
 }
 
-func quoteFormulas(f *x.File, sh string, d Doc, first, last, col int) error {
+func lineFormulas(f *x.File, sh string, first, last, col int) error {
 	for row := first; row <= last; row++ {
-		if col == 8 && longQuoteItem(d.Items[row-first]) {
-			if err := f.SetRowHeight(sh, row, -1); err != nil {
-				return err
-			}
-		}
 		formula := fmt.Sprintf("ROUND(%s*%s,2)", axis(col-2, row), axis(col-1, row))
 		if err := f.SetCellFormula(sh, axis(col, row), formula); err != nil {
 			return err
 		}
 	}
+	return f.SetCellFormula(sh, axis(col, last+1), fmt.Sprintf("ROUND(SUM(%s:%s),2)", axis(col, first), axis(col, last)))
+}
+
+func quoteFormulas(f *x.File, sh string, d Doc, first, last, col int) error {
+	if err := lineFormulas(f, sh, first, last, col); err != nil {
+		return err
+	}
 	subtotal, fee, total := axis(col, last+1), axis(col, last+2), axis(col, last+3)
 	formulas := map[string]string{
-		subtotal: fmt.Sprintf("ROUND(SUM(%s:%s),2)", axis(col, first), axis(col, last)),
-		fee:      "0",
-		total:    fmt.Sprintf("ROUND(%s+%s,2)", subtotal, fee),
+		fee:   "0",
+		total: fmt.Sprintf("ROUND(%s+%s,2)", subtotal, fee),
 	}
 	if d.Fee {
 		formulas[fee] = fmt.Sprintf("MAX(ROUND(%s*%s/100,2),%s)", subtotal, d.Rate, d.Minimum)
 	}
 	if col == 8 {
+		for i, item := range d.Items {
+			if longQuoteItem(item) {
+				if err := f.SetRowHeight(sh, first+i, -1); err != nil {
+					return err
+				}
+			}
+		}
 		formulas[axis(6, last+3)] = fmt.Sprintf("ROUND(SUM(F%d:F%d),8)", first, last)
 		if !d.Fee {
 			for _, row := range []int{last + 1, last + 2} {
@@ -415,7 +449,7 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 	var f *x.File
 	var e error
 	if d.Template == "" {
-		f, e = quoteReference()
+		f, e = excelReference(d.Kind)
 	} else {
 		for _, t := range s.Templates {
 			if t.ID == d.Template && t.Kind == d.Kind {
@@ -432,7 +466,7 @@ func (s *Store) workbook(base string, d Doc, ctx Row) (*x.File, error) {
 	}
 	// Older exports contain literal sample values instead of placeholders.
 	builtin := d.Template == ""
-	if !builtin && len(f.GetSheetList()) == 1 {
+	if d.Kind == "报价单" && !builtin && len(f.GetSheetList()) == 1 {
 		sh := f.GetSheetName(0)
 		read := func(a string) string { v, _ := f.GetCellValue(sh, a); return v }
 		if read("B15") == "示例商品" && read("B8") == "示例甲方公司" && read("A16") == "设备小计" {

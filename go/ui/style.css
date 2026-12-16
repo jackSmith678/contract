@@ -714,6 +714,9 @@ pre {
 #parties label + label {
   margin-top: 12px;
 }
+#saleParties .wide {
+  grid-column: 1 / -1;
+}
 #items th,
 #items td {
   padding-inline: 7px;

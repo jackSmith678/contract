@@ -28,6 +28,7 @@ type Doc struct {
 	Kind, Number, Date, Delivery, Payment, Template, Client, Company, Rate, Minimum string
 	DeliveryPlace, Transport, Freight, Recipient, RecipientPhone, ShippingTime      string
 	PrepaymentMode, Prepayment                                                      string
+	Vehicle, SaleRemark, InvoicePhone                                               string
 	PartyA, PartyB                                                                  Row
 	Days                                                                            int
 	Fee, PDF, Stamp, Image                                                          bool
@@ -171,7 +172,7 @@ func (s *Store) save(base string) error {
 
 var moneyRE = regexp.MustCompile(`^[0-9]{1,13}(\.[0-9]{1,2})?$`)
 var quantityRE = regexp.MustCompile(`^[0-9]{1,7}(\.[0-9]{1,8})?$`)
-var piecesRE = regexp.MustCompile(`^0*([1-9][0-9]*)\s*支?$`)
+var piecesRE = regexp.MustCompile(`^0*([1-9][0-9]*)\s*(\p{Han}?)$`)
 
 // Round each line before summing so the printed line amounts always add up.
 func calculateItem(r Row) (decimal.Decimal, decimal.Decimal, error) {
@@ -183,9 +184,9 @@ func calculateItem(r Row) (decimal.Decimal, decimal.Decimal, error) {
 	if pieces := strings.TrimSpace(r["pieces"]); pieces != "" {
 		match := piecesRE.FindStringSubmatch(pieces)
 		if match == nil {
-			return qty, amount, errors.New("支数请填写正整数或留空")
+			return qty, amount, errors.New("支数请填写正整数，可带一个汉字单位，如 5支")
 		}
-		r["pieces"] = match[1]
+		r["pieces"] = match[1] + strings.TrimSuffix(match[2], "支")
 	} else {
 		r["pieces"] = ""
 	}

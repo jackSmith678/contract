@@ -175,7 +175,7 @@ func (s *Store) generate(base string, d Doc, progress func(int)) (Result, error)
 			return res, e
 		}
 	} else {
-		ext, format, num = ".xlsx", "Excel", ctx["报价单编号"]
+		ext, format, num = ".xlsx", "Excel", ctx[d.Kind+"编号"]
 		f, e := s.workbook(base, d, ctx)
 		if e != nil {
 			return res, e

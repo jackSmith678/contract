@@ -116,16 +116,19 @@ func (a *App) action(q Request) (res Result, e error) {
 		if err != nil {
 			return res, err
 		}
-		f, err := quoteReference()
-		if err != nil {
-			return res, err
+		res.Files = []string{contract}
+		for _, kind := range []string{"报价单", "开单"} {
+			f, err := excelReference(kind)
+			if err != nil {
+				return res, err
+			}
+			name, err := publishBook(a.base, kind+"模板参考", f)
+			f.Close()
+			if err != nil {
+				return res, err
+			}
+			res.Files = append(res.Files, name)
 		}
-		defer f.Close()
-		quote, err := publishBook(a.base, "报价单模板参考", f)
-		if err != nil {
-			return res, err
-		}
-		res.Files = []string{contract, quote}
 		return res, nil
 	case "generate":
 		a.progressTo(5)

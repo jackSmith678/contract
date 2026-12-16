@@ -92,14 +92,28 @@ const signature = {
   tax_id: "税号",
   phone: "电话",
 };
+const partyInputs = {
+  A: Object.keys(signature),
+  B: Object.keys(signature),
+  saleA: [
+    "contact",
+    "phone",
+    "address",
+    "company_phone",
+    "bank_name",
+    "bank_account",
+  ],
+  saleB: ["contact", "phone"],
+};
 const signatureFields = (side) =>
   Object.fromEntries(
-    Object.keys(signature).map((k) => [k, $(side + "_" + k).value.trim()]),
+    partyInputs[side].map((k) => [k, $(side + "_" + k).value.trim()]),
   );
 
-// Preserve per-contract edits on unrelated saves, but replace them on a party change.
+// Preserve document edits on unrelated saves, but replace them on a party change.
 function syncParties(reset = false) {
   const buyer = pick("Clients", client);
+  const supplier = pick("Companies", $("company").value);
   function sync(id, source, key) {
     const input = $(id);
     const value = source?.[key] || "";
@@ -113,10 +127,12 @@ function syncParties(reset = false) {
     input.defaultValue = value;
     input.dataset.source = source?.id || "";
   }
-  for (const k of Object.keys(signature)) {
-    sync("A_" + k, pick("Companies", $("company").value), k);
-    sync("B_" + k, buyer, k);
+  for (const [side, keys] of Object.entries(partyInputs)) {
+    const source = side.endsWith("A") ? supplier : buyer;
+    for (const k of keys)
+      sync(side + "_" + k, source, k === "company_phone" ? "phone" : k);
   }
+  sync("invoicePhone", supplier, "invoice_phone");
   sync("deliveryPlace", buyer, "address");
   sync("recipient", buyer, "contact");
   sync("recipientPhone", buyer, "phone");
@@ -300,6 +316,29 @@ function refresh() {
   syncParties();
   setKind(kind);
 }
+const kinds = {
+  合同: {
+    company: "甲方（供方）",
+    client: "乙方（需方）",
+    date: "归档日期",
+    template: "内置 · 物资购销合同",
+    generate: "生成合同",
+  },
+  报价单: {
+    company: "报价公司",
+    client: "客户",
+    date: "报价日期",
+    template: "内置默认 · 报价单",
+    generate: "生成报价单",
+  },
+  开单: {
+    company: "供货单位",
+    client: "购货单位",
+    date: "开单日期",
+    template: "内置 · 供货协议",
+    generate: "生成供货协议",
+  },
+};
 function setKind(k) {
   kind = k;
   all("[data-kind]").forEach((b) =>
@@ -307,11 +346,14 @@ function setKind(k) {
   );
   const contract = k === "合同";
   all("[data-contract]").forEach((el) => (el.hidden = !contract));
-  all("[data-quote]").forEach((el) => (el.hidden = contract));
-  $("companyLabel").textContent = contract ? "甲方（供方）" : "报价公司";
-  $("clientLabel").textContent = contract ? "乙方（需方）" : "客户";
+  all("[data-quote]").forEach((el) => (el.hidden = k !== "报价单"));
+  all("[data-sale]").forEach((el) => (el.hidden = k !== "开单"));
+  all("[data-excel]").forEach((el) => (el.hidden = contract));
+  $("companyLabel").textContent = kinds[k].company;
+  $("clientLabel").textContent = kinds[k].client;
   $("numberLabel").textContent = k + "编号";
-  $("dateLabel").textContent = contract ? "归档日期" : "报价日期";
+  $("dateLabel").textContent = kinds[k].date;
+  $("totalLabel").textContent = k === "开单" ? "总金额（元）" : "价税合计（元）";
   const list = db.Templates.filter(
     (t) => t.Kind === k && (!contract || t.Ext === ".docx"),
   ).map((t) => ({
@@ -321,14 +363,17 @@ function setKind(k) {
   $("template").innerHTML = options(
     list,
     selectedTemplate[k] ?? db.Defaults[k],
-    contract ? "内置 · 物资购销合同" : "内置默认 · 报价单",
+    kinds[k].template,
   );
   updateTemplateHint();
-  $("generate").innerHTML = icon("download") + "生成" + kind;
+  $("generate").innerHTML = icon("download") + kinds[k].generate;
   totals();
 }
 function updateTemplateHint() {
-  $("templateHint").hidden = kind !== "合同" || !!$("template").value;
+  $("templateHint").hidden = kind === "报价单" || !!$("template").value;
+  $("templateHint").textContent = kind === "开单"
+    ? "金额大写在开单时生成，调整明细后请重新导出。"
+    : "钢材购销，单价含 13% 增值税";
   $("quoteNote").hidden = kind !== "报价单" || !!$("template").value;
 }
 function emptyStore() {
@@ -411,8 +456,8 @@ function amount(r) {
 }
 function validateItem(row) {
   const pieces = (row.pieces || "").trim();
-  if (pieces && !/^0*[1-9]\d*\s*支?$/.test(pieces))
-    throw Error("支数请填写正整数或留空");
+  if (pieces && !/^0*[1-9]\d*\s*\p{Script=Han}?$/u.test(pieces))
+    throw Error("支数请填写正整数，可带一个汉字单位，如 5支");
   if (!quantity(row.qty))
     throw Error("数量应大于 0 且不超过 9999999，最多八位小数");
   if (!cents(row.price) || cents(row.price) > 999999999n)
@@ -484,7 +529,7 @@ function lines() {
                 '<td><input aria-label="' +
                 product[k].split(" ")[0] +
                 '" inputmode="' +
-                (k === "pieces" ? "numeric" : "decimal") +
+                (k === "pieces" ? "text" : "decimal") +
                 '" data-field="' +
                 k +
                 '" value="' +
@@ -514,36 +559,50 @@ function lines() {
 }
 function dataDoc() {
   const PDF = $("pdf").checked;
-  return {
+  const common = {
     Kind: kind,
     Number: $("number").value.trim(),
     Date: $("signed").value,
-    Delivery: $(kind === "合同" ? "delivery" : "quoteDelivery").value.trim(),
-    ...(kind === "合同"
-      ? {
-          DeliveryPlace: $("deliveryPlace").value.trim(),
-          Transport: $("transport").value.trim(),
-          Freight: $("freight").value,
-          Recipient: $("recipient").value.trim(),
-          RecipientPhone: $("recipientPhone").value.trim(),
-          PrepaymentMode: $("byAmount").checked ? "fixed" : "percent",
-          Prepayment: prepaymentInput().value.trim(),
-          ShippingTime: $("shippingTime").value.trim(),
-          PartyA: signatureFields("A"),
-          PartyB: signatureFields("B"),
-        }
-      : { Payment: $("payment").value }),
     Template: $("template").value,
-    Days: +$("days").value,
     Client: client,
     Company: $("company").value,
-    Fee: kind === "报价单" && $("fee").checked,
-    Rate: $("rate").value,
-    Minimum: $("minimum").value,
     PDF,
     Stamp: PDF && $("stamp").checked,
     Image: PDF && $("image").checked,
     Items: items,
+  };
+  if (kind === "开单")
+    return {
+      ...common,
+      Vehicle: $("vehicle").value.trim(),
+      SaleRemark: $("saleRemark").value.trim(),
+      InvoicePhone: $("invoicePhone").value.trim(),
+      PartyA: signatureFields("saleA"),
+      PartyB: signatureFields("saleB"),
+    };
+  if (kind === "报价单")
+    return {
+      ...common,
+      Delivery: $("quoteDelivery").value.trim(),
+      Payment: $("payment").value,
+      Days: +$("days").value,
+      Fee: $("fee").checked,
+      Rate: $("rate").value,
+      Minimum: $("minimum").value,
+    };
+  return {
+    ...common,
+    Delivery: $("delivery").value.trim(),
+    DeliveryPlace: $("deliveryPlace").value.trim(),
+    Transport: $("transport").value.trim(),
+    Freight: $("freight").value,
+    Recipient: $("recipient").value.trim(),
+    RecipientPhone: $("recipientPhone").value.trim(),
+    PrepaymentMode: $("byAmount").checked ? "fixed" : "percent",
+    Prepayment: prepaymentInput().value.trim(),
+    ShippingTime: $("shippingTime").value.trim(),
+    PartyA: signatureFields("A"),
+    PartyB: signatureFields("B"),
   };
 }
 async function generate() {
@@ -575,7 +634,8 @@ function reset() {
   $("number").value = number();
   $("signed").value = iso;
   $("quoteDelivery").value = "款到14天内";
-  for (const k of ["delivery", "transport", "freight"]) $(k).value = "";
+  for (const k of ["delivery", "transport", "freight", "vehicle", "saleRemark"])
+    $(k).value = "";
   $("byPercent").checked = true;
   $("prepayment").value = "10";
   $("prepaymentFixed").value = "";
@@ -702,7 +762,7 @@ function viewRows() {
       (a, b) =>
         direction *
         (["pieces", "price", "qty", "amount"].includes(sortBy)
-          ? Number(a[sortBy] || 0) - Number(b[sortBy] || 0)
+          ? parseFloat(a[sortBy] || 0) - parseFloat(b[sortBy] || 0)
           : String(a[sortBy] || "").localeCompare(b[sortBy] || "", "zh-CN")),
     );
   return rows;
@@ -798,9 +858,7 @@ function edit(g, id = "", back = "") {
         '" ' +
         (required ? "required" : "") +
         (k === "amount" ? " readonly" : "") +
-        (k === "pieces"
-          ? ' inputmode="numeric" placeholder="选填，例 5"'
-          : "") +
+        (k === "pieces" ? ' placeholder="选填，如 5 或 5支"' : "") +
         (["qty", "price"].includes(k) ? ' inputmode="decimal"' : "") +
         ' value="' +
         h(row[k] ?? (k === "qty" ? "1" : "")) +
@@ -925,7 +983,7 @@ function templates() {
   ];
   $("page").innerHTML =
     '<article><div class="bar"><div class="segment">' +
-    ["合同", "报价单"]
+    Object.keys(kinds)
       .map((k) => btn("tk", k, k === tk ? "active" : "", "", k))
       .join("") +
     "</div><div>" +
@@ -960,8 +1018,10 @@ function templates() {
     "</tbody></table></div><pre>" +
     (tk === "合同"
       ? "合同使用 Word（.docx）模板。甲方是供方，乙方是需方。\n内置条款适用于钢材购销，单价含 13% 增值税。可导出参考模板，修改条款后重新导入。"
-      : "报价单使用 Excel（.xlsx）模板。可导出参考模板，修改版式和条款后重新导入。") +
-    "\n将 {{品名}}、{{规格}}、{{材质}}、{{支数}}、{{数量}}、{{单价}}、{{金额}}、{{备注}} 放在同一行。\n{{支数}} 自动带上“支”字，未填写时留空。请核对固定文字和签章区域。</pre></article>";
+      : tk === "开单"
+        ? "开单使用 Excel（.xlsx）供货协议。可导出参考模板，修改条款和样式后重新导入。\n请保留 A 至 H 列的一行商品占位符及其下一行的数量和金额合计。"
+        : "报价单使用 Excel（.xlsx）模板。可导出参考模板，修改版式和条款后重新导入。") +
+    "\n将 {{品名}}、{{规格}}、{{材质}}、{{支数}}、{{数量}}、{{单价}}、{{金额}}、{{备注}} 放在同一行。\n{{支数}} 仅填数字时自动带上“支”字，未填写时留空。请核对固定文字和签章区域。</pre></article>";
 }
 function pdfPage() {
   $("page").innerHTML =
@@ -1228,7 +1288,7 @@ async function action(a, id) {
     case "help":
       dialog(
         "帮助与关于",
-        "<h2>contractG · Go 桌面版</h2><pre>1. 在公司管理中新增签约公司，按需上传 PNG 或 JPEG 印章。\n2. 新增或导入客户、商品。选择客户后会优先使用该客户最近一次成交单价。\n3. 合同使用 Word，甲方为供方，乙方为需方。收货资料和签约资料可以单独修改。报价单使用 Excel。\n4. 数量支持小数，双击商品行可修改详情。金额逐行四舍五入到分后合计。可同时生成 PDF。\n\n快捷键  ⌘ / Ctrl + N 新建，⌘ / Ctrl + Q 退出。\n数据目录包含本地资料、模板、印章和输出文件，请妥善备份。</pre>" +
+        "<h2>contractG · Go 桌面版</h2><pre>1. 在公司管理中新增签约公司，按需上传 PNG 或 JPEG 印章。\n2. 新增或导入客户、商品。选择客户后会优先使用该客户最近一次成交单价。\n3. 合同使用 Word，甲方为供方，乙方为需方。报价单和开单使用 Excel。开单时核对双方代表与收款资料，按需填写车号、整单备注和开票电话，再生成供货协议。\n4. 数量支持小数，双击商品行可修改详情。金额逐行四舍五入到分后合计。可同时生成 PDF。\n\n快捷键  ⌘ / Ctrl + N 新建，⌘ / Ctrl + Q 退出。\n数据目录包含本地资料、模板、印章和输出文件，请妥善备份。</pre>" +
           btn("migrate", "导入原 Python 项目资料", "soft", "folder"),
       );
       break;
@@ -1358,7 +1418,7 @@ async function init() {
   for (const k of ["pdf", "stamp", "image"])
     $(k).checked = db.Defaults[k] === "true";
   $("options").hidden = !$("pdf").checked;
-  for (const k of ["合同", "报价单"])
+  for (const k of Object.keys(kinds))
     if ("last" + k in db.Defaults)
       selectedTemplate[k] = db.Defaults["last" + k];
   reset();

@@ -137,7 +137,7 @@ func TestReferences(t *testing.T) {
 	a := &App{base: t.TempDir()}
 	r, e := a.action(Request{Action: "reference"})
 	check(t, e)
-	if len(r.Files) != 2 || r.Files[0] != "合同模板参考.docx" || r.Files[1] != "报价单模板参考.xlsx" {
+	if len(r.Files) != 3 || r.Files[0] != "合同模板参考.docx" || r.Files[1] != "报价单模板参考.xlsx" || r.Files[2] != "开单模板参考.xlsx" {
 		t.Fatal(r)
 	}
 	data, e := os.ReadFile(filepath.Join(a.base, "output", r.Files[0]))

@@ -42,6 +42,7 @@ const { chromium } = require("playwright"),
       await act("newCompany");
       await fill("f_name", "云岭钢材有限公司");
       await fill("f_contact", "周经理");
+      await fill("f_address", "示例市云岭路 88 号");
       await fill("f_bank_name", "示例银行城东支行");
       await fill("f_bank_account", "0001000200030004");
       await fill("f_tax_id", "TEST00000000000001");
@@ -154,6 +155,38 @@ const { chromium } = require("playwright"),
       await act("generate");
       await p.waitForSelector(".file", { timeout: 20000 });
       await p.click("#modal [data-act=close]");
+      await p.click('[data-kind="开单"]');
+      assert.equal(await p.innerText("#generate"), "生成供货协议");
+      assert(await p.isHidden("#quoteNote"));
+      assert(await p.isHidden("#fee"));
+      assert(await p.isHidden("#advance"));
+      assert(await p.isHidden("#delivery"));
+      assert.equal(await p.innerText("#total"), "¥ 3,917.55");
+      assert.equal(await p.inputValue("#saleA_contact"), "周经理");
+      assert.equal(await p.inputValue("#saleB_contact"), "张经理");
+      assert.equal(await p.inputValue("#saleA_bank_account"), "0001000200030004");
+      assert.equal(await p.inputValue("#saleA_company_phone"), "010-00000001");
+      assert.equal(await p.inputValue("#saleRemark"), "");
+      await fill("number", "KD-EXAMPLE-001");
+      await fill("vehicle", "示例车 01");
+      await fill("saleRemark", "按规格分批打包");
+      await fill("saleA_phone", "13000000001");
+      await fill("invoicePhone", "010-00000004");
+      await p.click('[data-kind="合同"]');
+      assert.equal(await p.inputValue("#A_contact"), "刘经理");
+      await p.click('[data-kind="开单"]');
+      assert.equal(await p.inputValue("#vehicle"), "示例车 01");
+      if (process.env.PREVIEW) {
+        await p.evaluate(() => window.scrollTo(0, 0));
+        await p.screenshot({
+          path: path.join(path.dirname(process.env.PREVIEW), "sale.png"),
+          fullPage: true,
+        });
+      }
+      await act("generate");
+      await p.waitForSelector(".file", { timeout: 20000 });
+      assert((await p.innerText(".file")).endsWith("_KD-EXAMPLE-001_开单.xlsx"));
+      await p.click("#modal [data-act=close]");
       if (process.env.PREVIEW) {
         for (const name of fs
           .readdirSync(path.join(base, "output"))
@@ -176,7 +209,29 @@ const { chromium } = require("playwright"),
       await act("nav", "Templates");
       await act("reference");
       await p.waitForSelector(".file");
+      assert(await p.getByText("开单模板参考.xlsx", { exact: true }).isVisible());
       await p.click("#modal [data-act=close]");
+      await act("tk", "开单");
+      await act("addTemplate");
+      await p.setInputFiles(
+        "#templateFile",
+        path.join(base, "output", "开单模板参考.xlsx"),
+      );
+      await p.check("#defaultTemplate");
+      await act("saveTemplate");
+      await p.waitForSelector("[data-act=deleteTemplate]");
+      await act("nav", "Editor");
+      assert.notEqual(await p.inputValue("#template"), "");
+      assert.equal(await p.inputValue("#invoicePhone"), "010-00000004");
+      await p.uncheck("#pdf");
+      await p.fill('[data-field="pieces"]', "2杯");
+      await act("generate");
+      await p.waitForSelector(".file");
+      assert((await p.innerText(".file")).endsWith("_KD-EXAMPLE-002_开单.xlsx"));
+      await p.click("#modal [data-act=close]");
+      await p.fill('[data-field="pieces"]', "5");
+      await act("nav", "Templates");
+      await act("tk", "合同");
       await act("addTemplate");
       await p.setInputFiles(
         "#templateFile",
@@ -208,6 +263,10 @@ const { chromium } = require("playwright"),
       assert(await p.isChecked("#byPercent"));
       assert.equal(await p.inputValue("#prepayment"), "10");
       assert.equal(await p.inputValue("#prepaymentFixed"), "");
+      await p.click('[data-kind="开单"]');
+      for (const id of ["vehicle", "saleRemark", "invoicePhone", "saleB_contact"])
+        assert.equal(await p.inputValue("#" + id), "");
+      assert.equal(await p.inputValue("#saleA_phone"), "010-00000001");
       await act("nav", "Templates");
       await act("deleteTemplate");
       await act("yes");

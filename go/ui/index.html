@@ -39,8 +39,9 @@
               <div class="bar">
                 <h2 data-icon="doc">单据信息</h2>
                 <div class="segment" id="kind">
-                  <button class="active" data-kind="合同">合同</button
-                  ><button data-kind="报价单">报价单</button>
+                  <button class="active" data-kind="合同">合同</button>
+                  <button data-kind="报价单">报价单</button>
+                  <button data-kind="开单">开单</button>
                 </div>
               </div>
               <div class="fields info">
@@ -76,6 +77,8 @@
                   ><span id="dateLabel">归档日期</span
                   ><input type="date" id="signed"
                 /></label>
+                <label data-sale hidden>车号<input id="vehicle" placeholder="选填" /></label>
+                <label data-sale hidden>整单备注<input id="saleRemark" placeholder="选填，如结款情况" /></label>
                 <label data-quote
                   >交货时间<input id="quoteDelivery" value="款到14天内"
                 /></label>
@@ -147,6 +150,23 @@
                 <small>修改仅用于本次合同</small>
               </div>
               <div class="fields" id="parties"></div>
+            </article>
+            <article data-sale hidden>
+              <div class="bar">
+                <h2 data-icon="building">双方代表与收款资料</h2>
+                <small>修改仅用于本次开单</small>
+              </div>
+              <div class="fields" id="saleParties">
+                <label>供方代表<input id="saleA_contact" /></label>
+                <label>供方代表电话<input id="saleA_phone" type="tel" /></label>
+                <label>需方代表<input id="saleB_contact" /></label>
+                <label>需方代表电话<input id="saleB_phone" type="tel" /></label>
+                <label class="wide">供方地址<input id="saleA_address" /></label>
+                <label>公司电话<input id="saleA_company_phone" type="tel" placeholder="可填写多个号码" /></label>
+                <label>开票电话<input id="invoicePhone" type="tel" placeholder="选填" /></label>
+                <label>银行名称<input id="saleA_bank_name" /></label>
+                <label>银行账号<input id="saleA_bank_account" /></label>
+              </div>
             </article>
           </div>
           <div class="stack sidebar">
@@ -232,17 +252,17 @@
                     value="1500"
                 /></label>
               </div>
-              <div class="grand">价税合计（元）<b id="total"></b></div>
+              <div class="grand"><span id="totalLabel">价税合计（元）</span><b id="total"></b></div>
             </article>
             <article class="export">
               <h2 data-icon="sliders">输出设置</h2>
               <label>单据模板<select id="template"></select></label>
-              <small id="templateHint">钢材购销，单价含 13% 增值税</small>
+              <small id="templateHint"></small>
               <label class="check" data-contract>
                 <input type="checkbox" checked disabled />Word 文档
                 <small>.docx</small>
               </label>
-              <label class="check" data-quote>
+              <label class="check" data-excel>
                 <input type="checkbox" checked disabled />Excel 工作簿
                 <small>.xlsx</small>
               </label>

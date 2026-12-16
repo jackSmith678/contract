@@ -46,7 +46,7 @@ func TestQuotations(t *testing.T) {
 	for _, custom := range []bool{false, true} {
 		d.Template = ""
 		if custom {
-			ref, e := quoteReference()
+			ref, e := excelReference(kind)
 			check(t, e)
 			b, e := ref.WriteToBuffer()
 			check(t, e)
@@ -100,7 +100,7 @@ func TestPDF(t *testing.T) {
 	name, e := s.seal(dir, b.Bytes())
 	check(t, e)
 	s.Companies[0]["seal_image"] = name
-	for _, k := range []string{"合同", "报价单"} {
+	for _, k := range []string{"合同", "报价单", "开单"} {
 		d.Kind = k
 		d.PDF = true
 		d.Image = k == "合同"
