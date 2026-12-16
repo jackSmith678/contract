@@ -250,6 +250,52 @@ const { chromium } = require("playwright"),
       assert.equal(await p.locator("#kind .active").innerText(), "合同");
       assert.equal(await p.inputValue("#A_contact"), "周经理");
       assert.equal(await p.inputValue("#template"), "");
+
+      // A browser tab may still be open after the local process goes away.
+      await act("nav", "Products");
+      const failed = [];
+      await p.route("**/progress", (route) => route.abort("connectionrefused"));
+      await p.route("**/api", (route) => {
+        failed.push(route.request().postDataJSON().Action);
+        return route.abort("connectionrefused");
+      });
+      await act("data");
+      await p.waitForSelector("#toast.error:visible");
+      assert.match(await p.innerText("#toast"), /重新启动 contractG/);
+      assert.match(await p.innerText(".status"), /连接中断/);
+      await p.evaluate(() => document.getElementById("toast").hidePopover());
+      await act("add");
+      await fill("f_name", "断线测试方钢");
+      await fill("f_qty", "1.25");
+      await fill("f_price", "80");
+      await p.click("#record .primary");
+      await p.waitForSelector("#toast.error:visible");
+      assert.match(await p.innerText("#toast"), /保存/);
+      assert.equal(await p.inputValue("#f_name"), "断线测试方钢");
+      assert.equal(await p.inputValue("#f_amount"), "100.00");
+      assert.deepEqual(failed, ["open", "put"]);
+      // A dropped response does not necessarily mean the local program stopped.
+      await p.unroute("**/progress");
+      await p.evaluate(() => document.getElementById("toast").hidePopover());
+      await p.click("#record .primary");
+      await p.waitForSelector("#toast.error:visible");
+      assert.match(await p.innerText("#toast"), /本机程序仍在运行/);
+      assert.doesNotMatch(await p.innerText("#toast"), /重新启动/);
+      assert.match(await p.innerText(".status"), /本地运行/);
+      assert.deepEqual(failed, ["open", "put", "put"]);
+      await p.unroute("**/api");
+      await save();
+      assert.match(await p.innerText(".status"), /本地运行/);
+      await p.reload();
+      await p.waitForSelector("#company option", { state: "attached" });
+      await act("nav", "Products");
+      assert.equal(
+        await p.getByText("断线测试方钢", { exact: true }).count(),
+        1,
+      );
+      await act("quit");
+      await act("yes");
+      await p.waitForSelector("text=工作台已退出");
       assert.deepEqual(errors, []);
       console.log("browser workflows passed");
     } finally {

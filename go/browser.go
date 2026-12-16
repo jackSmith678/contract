@@ -1,4 +1,4 @@
-//go:build (!darwin || !cgo) && !webview
+//go:build !windows && (!darwin || !cgo) && !webview
 
 package main
 

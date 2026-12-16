@@ -158,6 +158,9 @@ aside button.active {
   width: auto;
   padding: 7px;
 }
+.status.offline i {
+  background: #ffa28a;
+}
 i {
   width: 7px;
   height: 7px;

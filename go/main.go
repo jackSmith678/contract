@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -13,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -33,31 +33,19 @@ type App struct {
 	quit         func()
 }
 
-func open(path string) error {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("open", path)
-	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
-	default:
-		cmd = exec.Command("xdg-open", path)
-	}
-	if e := cmd.Start(); e != nil {
-		return e
-	}
-	go cmd.Wait()
-	return nil
-}
 func (a *App) progressTo(n int) { a.progress.Store(int32(n)) }
 func (a *App) action(q Request) (res Result, e error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if q.Action == "quit" {
+		go a.quit()
+		return res, nil
+	}
 	s, e := load(a.base)
 	if e != nil {
 		return res, e
 	}
-	if q.Action != "state" && q.Revision != s.Revision {
+	if q.Action != "state" && q.Action != "open" && q.Revision != s.Revision {
 		return res, errors.New("资料已变化，请重新加载窗口")
 	}
 	dirty := true
@@ -186,9 +174,6 @@ func (a *App) action(q Request) (res Result, e error) {
 			path = filepath.Join(path, q.Name)
 		}
 		return res, open(path)
-	case "quit":
-		go a.quit()
-		return res, nil
 	default:
 		return res, invalid
 	}
@@ -258,16 +243,23 @@ func main() {
 	legacy := flag.String("legacy", "..", "原 Python 工程目录")
 	headless := flag.Bool("server", false, "仅运行本机界面服务")
 	flag.Parse()
+	fatal := func(err error) {
+		if *headless {
+			log.Fatal(err)
+		}
+		desktopError(err)
+		os.Exit(1)
+	}
 	if *base == "" {
 		root, e := os.UserConfigDir()
 		if e != nil {
-			log.Fatal(e)
+			fatal(e)
 		}
 		*base = filepath.Join(root, "contractG-Go")
 	}
 	home, e := filepath.Abs(*base)
 	if e != nil {
-		log.Fatal(e)
+		fatal(e)
 	}
 	if *legacy == ".." {
 		if exe, err := os.Executable(); err == nil {
@@ -283,23 +275,31 @@ func main() {
 	}
 	old, e := filepath.Abs(*legacy)
 	if e != nil {
-		log.Fatal(e)
+		fatal(e)
 	}
 	if _, e = load(home); e != nil {
-		log.Fatal(e)
+		fatal(e)
 	}
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
-		log.Fatal(e)
+		fatal(e)
 	}
 	host := listener.Addr().String()
 	prefix := "/" + id() + "/"
-	a := &App{base: home, legacy: old, quit: func() { os.Exit(0) }}
 	mux := http.NewServeMux()
-	mux.Handle(prefix, http.StripPrefix(strings.TrimSuffix(prefix, "/"), a.handler(host)))
 	server := http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	a := &App{base: home, legacy: old, quit: func() {
+		// Let the browser receive the quit acknowledgement before exiting.
+		server.Shutdown(context.Background())
+		os.Exit(0)
+	}}
+	mux.Handle(prefix, http.StripPrefix(strings.TrimSuffix(prefix, "/"), a.handler(host)))
 	link := "http://" + host + prefix
-	go server.Serve(listener)
+	go func() {
+		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
+			fatal(err)
+		}
+	}()
 	defer server.Close()
 	if *headless {
 		fmt.Println(link)

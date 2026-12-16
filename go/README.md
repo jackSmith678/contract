@@ -8,6 +8,10 @@
 
 在本机双击 [contractG.app](dist/contractG.app) 或 [run.command](run.command)。Apple Silicon 的 [DMG 安装包](dist/contractG.dmg) 使用本机临时签名，未做开发者公证。Windows 和 Linux 的 amd64 构建使用默认浏览器显示相同界面，使用左下角的退出按钮结束进程。
 
+Windows 双击 [contractG-windows-amd64.exe](dist/contractG-windows-amd64.exe) 启动，不会弹出命令行窗口。关闭浏览器标签页后，本机程序仍在运行。再次双击会重新打开同一个资料库的页面。需要完全退出时，请先保存各页面中的资料，再点左下角的退出按钮。
+
+若旧页面提示“连接中断”或“Failed to fetch”，请保留原页面的未保存内容，双击程序并在新打开的页面核对商品是否已保存。不要刷新旧地址，重启后本机地址可能已变化。
+
 1. 空资料库可点右上角 **导入旧版资料**。程序尝试定位上级 Python 项目，并复制客户、商品、公司、关联印章、可用模板和历史价格。已有数据时可单独导入 Excel。原件不变，后续两版的数据互相独立。
 2. 在 **公司管理** 添加供方，在 **客户管理** 添加需方。可粘贴开票信息进行识别，另可为签约公司配置 PNG、JPEG 印章。请将 Excel 中的长账号、电话和税号存为文本，以保留前导零。
 3. 在 **商品管理** 维护品名、规格、材质、支数、数量、单价、金额和备注。支数选填，可输入正整数或带单位的写法（如“5支”）。旧商品的支数留空，备注原样保留。数量按吨填写，最多 8 位小数，单价按元/吨填写，最多 2 位小数。每行金额按数量乘单价四舍五入到分，支数不参与计价。导入 Excel 时会重新计算金额，未填写数量时默认取 1。
@@ -37,7 +41,7 @@
 
 ## 数据和启动参数
 
-macOS 默认资料目录为 `~/Library/Application Support/contractG-Go`。窗口上方的 **数据目录** 按钮可直接打开。备份时请复制整个目录，其中包含 store.json、templates、seals 和 output。客户、价格、印章均以本地文件保存，未加密。请避免多个进程同时编辑同一资料库。
+Windows 默认资料目录为 `%APPDATA%\contractG-Go`，macOS 为 `~/Library/Application Support/contractG-Go`。窗口上方的 **数据目录** 按钮可直接打开。备份时请复制整个目录，其中包含 store.json、templates、seals 和 output。客户、价格、印章均以本地文件保存，未加密。请避免多个进程同时编辑同一资料库。
 
 - `-home /path/to/data` 或环境变量 `CONTRACTG_GO_HOME` 指定独立资料目录。
 - `-legacy /path/to/Release-contractG-main` 指向原项目根目录，移走 app 后可用。迁移需在界面确认。
@@ -59,7 +63,7 @@ LEGACY_TEST=1 PDF_TEST=1 go test -count=1 -v ./...
 迁移集成测试需要相邻的原项目，PDF 集成测试需要转换程序。测试资料写入临时目录。界面测试使用 Node、Playwright 和 Chrome，运行方式为 `node tests/ui.cjs ./dist/contractG.app/Contents/MacOS/contractG`。
 
 ```sh
-CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/contractG-windows-amd64.exe .
+./build-windows.sh
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/contractG-linux-amd64 .
 ```
 

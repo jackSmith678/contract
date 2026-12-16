@@ -186,14 +186,44 @@ function confirmAction(text) {
     ask.showModal();
   });
 }
+function connection(label) {
+  const status = $("connection");
+  status.textContent = label;
+  status.parentElement.classList.toggle("offline", label !== "本地运行");
+}
+async function isRunning() {
+  try {
+    const ping = await fetch("progress", {
+      signal: AbortSignal.timeout?.(1800),
+    });
+    return ping.ok && /^\d+$/.test(await ping.text());
+  } catch {
+    return false;
+  }
+}
 async function api(Action, body = {}) {
-  const r = await fetch("api", {
+  const options = {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ Action, Revision: db?.Revision || 0, ...body }),
-  });
-  if (!r.ok) throw Error(await r.text());
-  const out = await r.json();
+  };
+  let r, text;
+  try {
+    r = await fetch("api", options);
+    text = await r.text();
+  } catch (cause) {
+    // Probe without replaying a write that may have already taken effect.
+    const running = await isRunning();
+    connection(running ? "本地运行" : "连接中断");
+    let message = running
+      ? "本机程序仍在运行，但未收到本次操作的结果。"
+      : "无法连接本机程序。请重新启动 contractG，使用新打开的页面。";
+    if (Action === "put") message += "请先核对是否已保存，避免重复录入。";
+    throw Error(message, { cause });
+  }
+  connection("本地运行");
+  if (!r.ok) throw Error(text);
+  const out = JSON.parse(text);
   if (out.State) {
     db = out.State;
     for (const k of ["Clients", "Products", "Companies", "Templates", "Seals"])
@@ -1182,8 +1212,18 @@ async function action(a, id) {
       });
       break;
     case "quit":
-      if (await confirmAction("退出工作台？未生成的单据将丢失。"))
-        await api("quit").catch(() => {});
+      if (
+        await confirmAction(
+          "退出工作台？所有页面将断开连接，未保存的内容将丢失。",
+        )
+      ) {
+        await api("quit");
+        connection("已退出");
+        ask.innerHTML =
+          "<h2>工作台已退出</h2><p>可以关闭此页面。再次使用时，请重新启动 contractG。</p>";
+        ask.oncancel = (e) => e.preventDefault();
+        ask.showModal();
+      }
       break;
     case "help":
       dialog(
